@@ -1,0 +1,4 @@
+cryptography==51.0.1
+liboqs-python==0.16.0.2
+pytest==9.2.0
+# Native libraries (see SPEC.md section 7): liboqs 0.16.0, RandomX v2.0.1

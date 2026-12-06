@@ -1,0 +1,155 @@
+# KOZANE Specification v0.1
+
+English | [日本語](SPEC.ja.md)
+
+Specification of a proof-of-work cryptocurrency that layers four independent signature schemes. It has not yet been reviewed by a third party.
+
+## 1. Principles
+
+- Every transaction signature requires four schemes from different mathematical families (AND composition). A forgery requires breaking all four.
+- No premine, no developer reward, no treasury. The genesis block cannot have outputs.
+- Public-key cryptography is used only for transaction signatures. Consensus is PoW (hash functions only).
+
+## 2. Composite signatures
+
+| ID | Scheme | Family | Public key | Signature |
+|---|---|---|---|---|
+| 1 | Ed25519 | elliptic curves | 32 B | 64 B |
+| 2 | RSA-3072-PSS (SHA-256, e=65537) | integer factorization | 422 B | 384 B |
+| 3 | ML-DSA-65 (FIPS 204) | lattices | 1,952 B | 3,309 B |
+| 4 | SLH-DSA-SHA2-192s (FIPS 205) | hash functions only | 48 B | 16,224 B |
+| | Total (measured) | | 2,475 B | 20,002 B |
+
+- **Hash `H2(x)`** = SHA-256(x) ‖ SHA3-256(x) (64 bytes). Used for addresses, transaction IDs and block IDs.
+- **Composite public key** = `version(1) ‖ [ID(1) ‖ length(4) ‖ key]×4`, in ascending ID order.
+- **Address** = `H2(composite public key)`. Written as `kz1` + hex + 4-byte checksum.
+- **Message signed by each scheme** = `"KOZANE-SIG-v1" ‖ ID ‖ address ‖ length(8) ‖ message`.
+  Because it includes the scheme ID and the address (= hash of all public keys), a partial signature cannot be reused with another set of keys.
+- **Verification** succeeds only if all of the following hold:
+  1. `H2(composite public key)` equals the address.
+  2. Public keys and signatures appear in the required order and lengths, with no trailing bytes.
+  3. The RSA key is exactly 3072 bits with e=65537.
+  4. All four signatures are valid.
+- The secret of each scheme is generated from independent randomness.
+
+### About scheme 4
+
+- SLH-DSA is implemented with liboqs. It can sign any number of times, so addresses may be reused.
+- If no change address is given, the wallet sends change back to the address of the first input.
+- Signing takes about 0.5 seconds (sender only). Verification is fast.
+
+## 3. Transactions
+
+- UTXO model. `inputs[(txid, index)]`, `outputs[(address, amount)]`, `witnesses[(composite public key, composite signature)]` (one per input).
+- When several inputs belong to the same address, only the first one carries a signature. Later witnesses for that address are empty (zero-length public key and signature). A transaction is invalid if an empty witness comes first for an address, or if an address is signed twice.
+- The transaction ID is `H2` of the transaction without signatures. Replacing signatures does not change the ID.
+- The signed message is `H2("KOZANE-TX-v1" ‖ chain_id ‖ transaction without signatures)`, committing to the network and all inputs and outputs. `chain_id = H2("KOZANE-NET" ‖ genesis message)`, so a signature made on test cannot be replayed on main.
+- Transaction version must be 1. The RSA public key must be the canonical 422-byte SubjectPublicKeyInfo DER (rsaEncryption).
+- Smallest unit: 1 coin = 10^8.
+
+## 4. Blocks and consensus
+
+| Item | Value |
+|---|---|
+| Target block interval | 120 seconds |
+| Difficulty adjustment | Every block. Average target of the last 30 blocks × actual time ÷ expected time (clamped to 4× and 1/4) |
+| Reward | 50 coins, halving every 1,050,000 blocks (about 4 years). About 105 million coins in total |
+| Genesis | Reward 0, no outputs. Embeds a news headline from the launch day |
+| Coinbase maturity | Spendable after 100 blocks |
+| Block size limit | 8 MB |
+| Block version | Must be 1. Block size counts every serialized byte |
+| Timestamp rules | Later than the median of the last 11 blocks, at most 10 minutes ahead of current time (shorter than the 1-hour difficulty window; regtest allows 2 hours) |
+| Fork choice | The branch that has passed more checkpoints wins; between equals, the most cumulative work. A heavier branch that forks below a checkpoint and stays below its height can therefore never replace the checkpointed chain |
+| Checkpoints | Each release embeds `(height, block ID)` pairs. Any other block at that height is rejected (51% attack protection) |
+| Merkle root | Tree of transaction hashes including signatures (leaves and inner nodes use different prefixes) |
+| PoW function | RandomX v2 (2.0.1). Standard configuration except the salt, changed to `"KOZANE-RandomX\x01"`. Test vectors: key `"test key 000"`, input `"This is a test"` → `26fafcfc…de68f9c7`; key `"KOZANE-RandomX-genesis-key"`, input 32 zero bytes → `181425d8…195214cc` (full values in `tests/test_hardening.py`) |
+| RandomX key | For a block at height h: the first 32 bytes of the ID of the block at height `(h-64)//2048*2048` (RandomX accepts keys of at most 60 bytes). If that is 0 or less, the fixed value `"KOZANE-RandomX-genesis-key"` |
+
+## 4-2. Network and node
+
+| Item | Details |
+|---|---|
+| Networks | `main` (production, not started), `test` (public testing), `regtest` (local testing, trivial difficulty) |
+| Genesis | No outputs, fixed time, nonce found in advance and stored in the settings. Everyone builds the same block. Its ID is pinned in the settings and any other genesis is rejected (main: pinned at launch) |
+| Default ports | main 9333 / test 19333 / regtest 29333 |
+| Transport | HTTP. `GET /info` `GET /ids?from=HEIGHT` `GET /block/ID` `GET /balance/ADDRESS` `POST /block` `POST /tx` `POST /send` (from 127.0.0.1 only, with the `X-Kozane-Token` header matching `rpc.token` in the data folder, written at each start; a web page in a local browser cannot read it) |
+| Limits | Request bodies and responses up to 10 MB. 10 seconds without data and 30 seconds for a whole request, in both directions. 128 concurrent requests, 8 per IP. Outgoing relay uses 8 threads with a queue of 256 (overflow is dropped; peers catch up by sync). One peer gets at most 120 seconds of the sync loop per round. Mempool up to 32 MB. HTTP redirects are not followed |
+| Propagation | New blocks and transactions are POSTed to every known peer. Every few seconds a node checks peers' tips and fetches blocks it does not have |
+| Peer discovery | Peers given at startup and the peers they know. Peers that announce themselves with the `X-Kozane-Port` header are remembered too (up to 32). Peers learned from the network must be public IPv4 addresses, at most 2 per IP (regtest allows local addresses). At most 4 peers are learned from one answer, and a learned peer is dropped after 3 failed syncs in a row. Peers given at startup are never dropped |
+| Storage | Received blocks are appended to `blocks.dat` and re-read at startup. On reading, every rule including PoW is checked again except signatures (they were verified when the block first arrived, and anyone who can write this file can also replace the wallet and the program). A half-written last record is cut off. The data folder is 0700 and the wallet 0600 from creation |
+| Mempool | In addition to consensus rules, only accepts transactions paying at least 1 unit per byte (node policy). When building a block, a transaction that does not fit is skipped together with everything that spends it |
+| Wallet | One composite key per node (`node.wallet.json`). With a passphrase it is encrypted with scrypt (N=2^17, r=8, p=1) + AES-256-GCM; the KDF parameters and salt are bound to the ciphertext as AAD, and only the parameter sets this software has written (N=2^15 or 2^17, r=8, p=1) are accepted when reading. Required on main, optional on test/regtest with `--encrypt`. The passphrase comes from a prompt or the `KOZANE_PASSPHRASE` environment variable |
+
+## 5. Verified properties (48 tests)
+
+- Breaking the signature of any one scheme makes the whole signature invalid.
+- An attacker holding the secret keys of 3 of the 4 schemes still cannot forge.
+- Reused partial signatures, trailing bytes and non-standard RSA key sizes are rejected.
+- A genesis block with outputs (a premine) is rejected.
+- Double spends, excessive outputs, spending others' outputs, rewritten outputs and immature coinbase spends are rejected.
+- The RandomX key switches as specified, and blocks mined with an old key are rejected.
+- Insufficient PoW, wrong difficulty, invalid timestamps and wrong merkle roots are rejected.
+- The same address can sign and send any number of times.
+- Several inputs of one address need only one signature; misuse of empty witnesses and repeated signatures are rejected.
+- Blocks that contradict a checkpoint are rejected.
+- Fast blocks raise the difficulty. Nodes switch to the branch with more work.
+- Three nodes sync and a payment reaches all of them. A restarted node returns to the same state.
+- When two miners fork the chain, they converge on the same branch.
+- Malformed blocks and transactions, and transactions with too low a fee, are rejected.
+- An encrypted wallet cannot be opened with a wrong passphrase, without a passphrase, or after tampering.
+- A short, heavier fork below a checkpoint does not replace the checkpointed chain. Signatures for another network, blocks too far in the future, unknown versions, a wrong genesis and odd RSA key encodings are rejected (`tests/test_hardening.py`).
+- `/send` without the token, negative `Content-Length`, hostile sync answers, private or repeated peer IPs and oversized mempool transactions do not cause spending, hangs or crashes.
+- A peer that answers one byte at a time is cut off, one IP cannot hold every connection, one answer cannot fill the peer list, dead peers are dropped, and a transaction is never mined without the transaction it spends.
+
+## 6. Not yet implemented / open issues
+
+Done: SLH-DSA, RandomX v2, P2P, mempool and storage (minimal), witness size reduction, minimum fee (1 unit per byte), wallet encryption.
+
+1. **Future reimplementation.** KOZANE launches as Python. If usage grows, a reimplementation in another language will be considered; it must match this SPEC and the tests exactly.
+2. **Wallet.** Seed-based key derivation and multiple addresses. Currently one key per node.
+3. **Faster mining.** RandomX fast mode (2 GB dataset) is not used. Light mode runs in several processes instead.
+4. **Node scale.** All blocks are kept in memory. Every branch switch recomputes the UTXO set from genesis (signatures skipped).
+   Not enough for exchanges or large numbers of users.
+5. **Network robustness.** Basic limits exist (section 4-2) but there is no peer scoring or rotation, so eclipse attacks are only mitigated by the seed peers and the limits on learned peers.
+7. **Single point of failure for keys.** The four secret keys live in one wallet file and one process. Layering protects against a broken *algorithm*, not against theft of the wallet file or a compromised machine.
+8. **Adding or retiring a scheme.** Composite keys start with a version byte. A future scheme is added as a new version (e.g. version 2 = the four current schemes plus a new one) through a **hard fork**: current nodes reject unknown key versions, so every node must upgrade before an announced activation height. After that, nodes accept both versions, users move their coins to version-2 addresses, and a later release can stop accepting spends from version 1.
+9. **Memory exhaustion by miners.** Because of item 4, a miner can fill blocks to grow every node's memory. The cost is real mining work in proportion to the attacker's hashrate. Planned fix: disk-based block and UTXO storage (node change, no consensus change).
+6. **Third-party review.** This code has not been reviewed by anyone else.
+
+## 7. Usage
+
+Requires Python 3.11+, `cryptography` 45+ (with ML-DSA; tested with 51.0.1), `liboqs-python` (tested with 0.16.0.2)
+and liboqs itself (0.16.0). liboqs is built into `.venv/oqs` with only SLH-DSA-192s enabled.
+
+```
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+git clone --depth 1 --branch 0.16.0 https://github.com/open-quantum-safe/liboqs /tmp/liboqs
+cmake -S /tmp/liboqs -B /tmp/liboqs/build -DOQS_USE_OPENSSL=OFF -DBUILD_SHARED_LIBS=ON \
+  -DOQS_BUILD_ONLY_LIB=ON -DOQS_MINIMAL_BUILD="SIG_slh_dsa_pure_sha2_192s" -DCMAKE_INSTALL_PREFIX=$PWD/.venv/oqs
+cmake --build /tmp/liboqs/build -j && cmake --install /tmp/liboqs/build
+git clone --branch v2.0.1 https://github.com/tevador/RandomX /tmp/RandomX
+sed -i 's|"RandomX\\x03"|"KOZANE-RandomX\\x01"|' /tmp/RandomX/src/configuration.h   # custom salt
+cmake -S /tmp/RandomX -B /tmp/RandomX/build -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=$PWD/.venv/randomx
+cmake --build /tmp/RandomX/build -j && cmake --install /tmp/RandomX/build
+source .venv/bin/activate
+```
+
+```
+python3 demo.py           # key generation -> mining -> payment -> forgery rejected
+python3 -m pytest -q      # tests
+
+python3 -m kozane node --net test --mine                 # start a node and mine (data in .kozane-test/)
+python3 -m kozane node --net test --peer HOST:19333      # connect to another node
+python3 -m kozane info --net test                        # status
+python3 -m kozane balance --net test                     # own balance
+python3 -m kozane send kz1... 1.5 --net test             # send coins
+```
+
+- `kozane/composite.py` composite signatures
+- `kozane/chain.py` transactions, blocks, validation, mining
+- `kozane/node.py` node (storage, mempool, networking, mining, wallet)
+- `kozane/__main__.py` command line
+- `kozane/randomx.py` RandomX v2 bindings (light mode, about 60 hashes/s per thread)
+- `kozane/wallet.py` wallet encryption
+- `tests/` tests
