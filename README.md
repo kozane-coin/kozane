@@ -7,7 +7,7 @@ English | [日本語](README.ja.md)
 > ### An "AI-resistant" cryptocurrency
 > Rapid progress in AI may make cryptanalysis advance much faster than expected.
 > KOZANE aims to be **a cryptocurrency with strong resistance to AI-driven cryptanalysis**.
-> Coins can only be stolen by breaking all four schemes, each built on a different kind of mathematics, so funds stay safe even if one (or three) of them fall.
+> It layers four signature schemes, each built on a different kind of mathematics, and is designed so that its signatures cannot be forged even if up to three of them are broken.
 
 The name comes from *kozane*, the small plates of Japanese armor. One plate is small, but hundreds of them laced together stop arrows.
 
@@ -33,7 +33,7 @@ Stealing coins requires breaking all four.
 
 ## Caution
 
-- **This code has not yet been reviewed or audited by a third party.** Until it has, only use amounts you can afford to lose.
+- Participation in this project (including mining, holding, and trading) is entirely at your own risk, and we assume no responsibility for any losses incurred.
 - On mainnet the wallet (`node.wallet.json`) is encrypted with a passphrase (on testnet only with `--encrypt`).
   **If you forget the passphrase, your coins are gone.** Keep the file and the passphrase in separate places.
 - Signatures are large (about 23 KB per transaction), so fees and throughput are worse than Bitcoin's.
@@ -44,6 +44,10 @@ Stealing coins requires breaking all four.
 - PoW: RandomX v2 with a KOZANE-specific configuration. Mineable with ordinary CPUs.
 - 120-second blocks, difficulty adjusted every block. 50-coin reward, halving about every 4 years (about 105 million coins in total).
 - See [SPEC.md](SPEC.md) for details.
+
+## Contact
+
+Bug reports, questions and anything else: **kozane.info@gmail.com**
 
 ## License
 
