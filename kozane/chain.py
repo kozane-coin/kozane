@@ -56,7 +56,11 @@ NETWORKS = {
     "main": Params(),
     "test": Params(genesis_message=b"KOZANE testnet 2026-12", genesis_time=1_796_083_200, genesis_nonce=9955,
                    genesis_id=bytes.fromhex("3406e8f5c712751ec28feceeff7425474c1ba63311d7b59a83b2eb28b5e2e44f"
-                                            "0b6ae0cacbb121786a3e2852bcf4a15217f3e001978dd01b59889552c148ef96")),
+                                            "0b6ae0cacbb121786a3e2852bcf4a15217f3e001978dd01b59889552c148ef96"),
+                   checkpoints=(
+                       (1222, bytes.fromhex("850ce6059f0b78b0cbc782b93b0e5bf30707817fb33e22ef3309284eb0b27719"
+                                            "c22d85839482db0aa814d24f507a4d357f88c77e0a2bd88dd2503e7ec9ad914a")),
+                   )),
     # Local testing: trivial difficulty, coinbase spendable almost immediately.
     "regtest": Params(target_spacing=10, max_target=(1 << 256) - 1 >> 3, coinbase_maturity=2,
                       max_future_drift=2 * 60 * 60,   # local mining can run ahead of the clock

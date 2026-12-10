@@ -16,11 +16,12 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.3.0"
 LAUNCH_UTC = "2026-12-12T09:00:00Z"            # mainnet start (18:00 JST)
 X_URL = "https://x.com/kozane_coin"
 SITE_URL = "https://kozane.org/#download"
 CONTACT = "kozane.info@gmail.com"
+UNREACHABLE_AFTER = 45                          # seconds without any reachable node before saying so
 
 FROZEN = getattr(sys, "frozen", False)
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -197,6 +198,7 @@ class Api:
             self._dir().mkdir(parents=True, exist_ok=True)
             self._node = Node(self._net, self._dir(), DEFAULT_PORT[self._net] if server else 0, SEEDS[self._net],
                              host="0.0.0.0" if server else "127.0.0.1", passphrase=passphrase, announce=server)
+            self._started = time.time()
         except WalletError:
             return {"error": "password"}
         except OSError:
@@ -247,7 +249,8 @@ class Api:
         with n.lock:
             tip = n.chain.tip
             target = n.chain.meta[tip].header.target
-            connected = sum(1 for p in n.peers if n._fails.get(p, 0) == 0)
+        with n._peer_lock:
+            connected = len(n._good & n.peers)               # peers whose last sync worked
         key = (tip, info["mempool"])
         if key != self._hist_key:
             self._hist, self._hist_key = n.history(200), key
@@ -262,6 +265,8 @@ class Api:
             "found": sum(1 for e in self._hist if e["kind"] == "mined"),
             "history": self._hist[:100], "blocks": n.recent_blocks(40), "latest": self._latest,
             "app_version": APP_VERSION, "last_hash": n.last_hash if n.mining else "",
+            # nobody reachable for a while: on testnet the servers are down or the test period is over
+            "unreachable": connected == 0 and now - getattr(self, "_started", now) > UNREACHABLE_AFTER,
         }
 
     def set_mining(self, on: bool, cores: int) -> dict:

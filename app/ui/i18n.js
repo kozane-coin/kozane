@@ -54,6 +54,8 @@ const T = {
   "e.exists": ["ウォレットがすでにあります", "A wallet already exists"],
   loading: ["起動しています…", "Starting…"],
   testnet: ["テストネット", "Testnet"], mainnet: ["メインネット", "Mainnet"],
+  "unreach.test": ["テストネットのサーバーに接続できません。サーバーが一時的に停止しているか、テスト期間が終了しています。最新情報は X の @kozane_coin でお知らせします。", "Cannot reach the testnet servers. They may be down for a while, or the test period has ended. News is posted on X at @kozane_coin."],
+  "unreach.main": ["ネットワークに接続できません。インターネット接続を確認してください。しばらくすると自動でつながることもあります。", "Cannot reach the network. Check your internet connection. It may also reconnect on its own after a while."],
   peers: ["{0} ノードと接続中", "Connected to {0} nodes"], offline: ["接続を待っています…", "Waiting for connections…"],
   update: ["新しい版 {0} が出ています。<u>kozane.org からダウンロード</u>してください。", "Version {0} is available. <u>Download it from kozane.org</u>."],
   balance: ["残高", "Balance"], immature: ["使えるまで待ち:", "Not yet spendable:"],

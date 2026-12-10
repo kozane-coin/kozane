@@ -351,3 +351,26 @@ def test_one_ip_cannot_hold_every_connection(tmp_path):
         assert json.loads(node_mod._get(f"127.0.0.1:{n.port}", "/info"))["net"] == "regtest"
     finally:
         n.stop()
+
+
+def test_dead_peer_is_not_relearned_and_not_advertised(tmp_path):
+    """A peer that keeps failing is dropped, is not re-learned from other nodes' lists for a while,
+    and is never passed on to others (only peers we actually reached are)."""
+    n = Node("test", tmp_path / "n", host="127.0.0.1", passphrase="x")
+    try:
+        dead = "8.8.8.8:1"
+        n.add_peer(dead)
+        assert dead in n.peers and n.info()["peers"] == []          # learned but never reached: not told
+        n._sync = lambda peer: (_ for _ in ()).throw(TimeoutError("dead"))
+        for _ in range(3):
+            n.sync(dead)
+        assert dead not in n.peers
+        n.add_peer(dead)                                              # gossip from another node: ignored
+        assert dead not in n.peers
+        n.add_peer(dead, announced=True)                              # it contacted us itself: back at once
+        assert dead in n.peers
+        n._sync = lambda peer: None
+        n.sync(dead)
+        assert n.info()["peers"] == [dead]                            # reached: now we tell others
+    finally:
+        n.stop()

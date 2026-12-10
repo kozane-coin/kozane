@@ -56,3 +56,26 @@ def test_hash_counter_grows_while_mining(tmp_path):
         assert wait(lambda: a.hashes > 0)
     finally:
         a.stop()
+
+
+def test_app_says_when_no_server_answers(tmp_path, monkeypatch):
+    """Testnet servers down (or the test period over): after a while the app state says so."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+    import kozane_app
+    import kozane.__main__ as cli
+    monkeypatch.setattr(kozane_app, "HOME", tmp_path)
+    monkeypatch.setattr(kozane_app, "UNREACHABLE_AFTER", 1)
+    monkeypatch.setitem(cli.SEEDS, "test", ["127.0.0.1:9"])     # nothing listens there
+    monkeypatch.setattr(kozane_app.Api, "_check_latest", lambda self: None)
+    api = kozane_app.Api()
+    api._s["net"] = "test"
+    assert "address" in api.create_wallet("")
+    try:
+        api._node.start()
+        assert api.state()["unreachable"] is False             # not right away
+        assert wait(lambda: api.state()["unreachable"], timeout=30)
+        assert api.state()["peers"] == 0
+    finally:
+        api.shutdown()

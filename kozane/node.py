@@ -46,6 +46,7 @@ HTTP_DEADLINE = 30            # seconds for one whole request, however slowly th
 SYNC_BUDGET = 120             # seconds one peer may keep the sync loop busy per round
 PEERS_PER_RESPONSE = 4        # peers learned from one /info answer
 MAX_PEER_FAILURES = 3         # consecutive failed syncs before a learned peer is dropped
+PEER_BAN = 3600               # seconds a dropped peer is not re-learned from other nodes' lists
 RELAY_WORKERS = 8             # threads sending blocks and transactions out
 RELAY_QUEUE = 256             # pending sends; more are dropped
 
@@ -278,6 +279,8 @@ class Node:
         self._fixed = frozenset(self.peers)          # never dropped
         self._peer_lock = threading.Lock()           # guards peers and _fails
         self._fails: dict[str, int] = {}
+        self._good: set[str] = set()                 # peers whose last sync worked: the only ones we tell others
+        self._dropped: dict[str, float] = {}         # peer -> time it may be learned again
         self._syncing: set[str] = set()
         self._relay_pool = ThreadPoolExecutor(RELAY_WORKERS)
         self._relay_slots = threading.BoundedSemaphore(RELAY_QUEUE)
@@ -403,10 +406,12 @@ class Node:
                     self._relay_slots.release()
 
     def info(self) -> dict:
+        with self._peer_lock:
+            told = sorted(self._good & self.peers)
         with self.lock:
             return {"net": self.net, "version": __version__, "height": self.chain.height,
                     "tip": self.chain.tip.hex(), "tip_time": self.chain.meta[self.chain.tip].header.time,
-                    "mempool": len(self.mempool), "peers": sorted(self.peers),
+                    "mempool": len(self.mempool), "peers": told,
                     "address": composite.format_address(self.key.address), "mining": self.mining,
                     "rss_mb": _rss_mb(), "warnings": self.counter.warnings, "errors": self.counter.errors,
                     **({"app_latest": APP_LATEST} if APP_LATEST else {})}
@@ -438,10 +443,13 @@ class Node:
             self._syncing.discard(peer)
         with self._peer_lock:                      # drop learned peers that keep failing
             self._fails[peer] = self._fails.get(peer, 0) + 1 if failed else 0
+            (self._good.discard if failed else self._good.add)(peer)
             if self._fails[peer] >= MAX_PEER_FAILURES and peer not in self._fixed:
                 self.peers.discard(peer)
+                self._dropped[peer] = time.monotonic() + PEER_BAN
             if peer not in self.peers:
                 self._fails.pop(peer, None)
+                self._good.discard(peer)
 
     def _sync(self, peer: str) -> None:
         deadline = time.monotonic() + SYNC_BUDGET
@@ -486,9 +494,11 @@ class Node:
                 if info["height"] <= ours:
                     return
 
-    def add_peer(self, peer) -> None:
+    def add_peer(self, peer, announced: bool = False) -> None:
         """Remember a peer learned from the network. Only public IPv4 HOST:PORT,
-        at most MAX_PEERS_PER_IP per address. regtest allows local addresses."""
+        at most MAX_PEERS_PER_IP per address. regtest allows local addresses.
+        A peer we dropped is not re-learned from other nodes' lists for PEER_BAN seconds, but one that
+        contacts us itself (announced) is alive, so it may come back at once."""
         if not isinstance(peer, str):
             return
         host, _, port = peer.rpartition(":")
@@ -501,6 +511,10 @@ class Node:
         if self.net != "regtest" and not ip.is_global:
             return
         with self._peer_lock:                      # check and add as one step
+            key = f"{ip}:{port}"
+            if not announced and self._dropped.get(key, 0) > time.monotonic():
+                return
+            self._dropped.pop(key, None)
             if len(self.peers) >= MAX_PEERS:
                 return
             if self.net != "regtest" and \
@@ -727,7 +741,7 @@ def _handler(node: Node):
             port = self.headers.get("X-Kozane-Port")
             if port and port.isdigit():
                 peer = f"{self.client_address[0]}:{int(port)}"
-                node.add_peer(peer)
+                node.add_peer(peer, announced=True)
                 return peer
             return None
 

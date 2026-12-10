@@ -96,6 +96,8 @@ function render(s, langOnly = false) {
   $("#liveBadge").style.visibility = live ? "visible" : "hidden";
   $("#netdot").style.background = live ? "" : "var(--warn)";
   $("#peerTxt").innerHTML = live ? t("peers", s.peers) : `<span class="offline">${t("offline")}</span>`;
+  $("#unreach").classList.toggle("on", !!s.unreachable);
+  if (s.unreachable) $("#unreach").innerHTML = t(s.net === "test" ? "unreach.test" : "unreach.main");
   const ver = v => String(v).split(".").map(Number), newer = (a, b) => { a = ver(a); b = ver(b); for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); return false; };
   $("#update").classList.toggle("on", !!(s.latest && newer(s.latest, s.app_version)));   // only when the seeds announce a newer one
   if (s.latest) $("#update").innerHTML = t("update", String(s.latest).replace(/[^0-9.]/g, ""));   // digits only: the text comes from the network
