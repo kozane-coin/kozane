@@ -2,7 +2,9 @@
 
 Deliberately simple (early-Linux style):
 - HTTP. New blocks and transactions are POSTed to every known peer; every few seconds we check peers' tips and catch up.
-- Storage just appends blocks in arrival order. On startup they are re-read and re-validated (signatures skipped).
+- Storage just appends blocks in arrival order to blocks.dat. Only an index (block id -> file position), headers and
+  small transaction summaries stay in memory; full blocks are read back from the file when needed.
+  On startup the file is re-read one block at a time and re-validated (signatures skipped).
 - One lock per process. Mining uses one thread (or worker processes).
 """
 from __future__ import annotations
@@ -10,6 +12,8 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import json
+import logging
+import logging.handlers
 import multiprocessing
 import os
 import random
@@ -18,15 +22,18 @@ import socket
 import struct
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import composite, wallet
+from . import __version__, composite, wallet
 from .chain import (NETWORKS, Block, Chain, Tx, ValidationError, block_template, build_tx,
                     mine, pow_hash)
 
+# Seed nodes set this (environment KOZANE_APP_LATEST) so the desktop app can say "a new version is out".
+APP_LATEST = os.environ.get("KOZANE_APP_LATEST", "")[:20]
 MAX_BODY = 10_000_000
 MIN_FEE_PER_BYTE = 1          # minimum mempool fee (node policy, not a consensus rule)
 MAX_PEERS = 32
@@ -41,6 +48,130 @@ PEERS_PER_RESPONSE = 4        # peers learned from one /info answer
 MAX_PEER_FAILURES = 3         # consecutive failed syncs before a learned peer is dropped
 RELAY_WORKERS = 8             # threads sending blocks and transactions out
 RELAY_QUEUE = 256             # pending sends; more are dropped
+
+log = logging.getLogger("kozane")
+# Expected trouble caused by other nodes (bad data, timeouts) is a warning; anything else is an error.
+EXPECTED = (ValidationError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError)
+
+
+class _Counter(logging.Handler):
+    """Counts warnings and errors so that /info (and the monitor) can see them."""
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.warnings = self.errors = 0
+
+    def emit(self, record):
+        if record.levelno >= logging.ERROR:
+            self.errors += 1
+        else:
+            self.warnings += 1
+
+
+class FileBlocks:
+    """Full blocks on disk (blocks.dat: 4-byte length + block, appended). Acts like the dict Chain expects.
+
+    Memory holds only block id -> (offset, length) and a few recently used blocks.
+    """
+    CACHE = 64
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.index: dict[bytes, tuple[int, int]] = {}
+        self._cache: OrderedDict[bytes, Block] = OrderedDict()
+        self._lock = threading.Lock()
+        self._loading: tuple[int, int] | None = None      # set while replaying the file: do not append again
+        self.path.touch(exist_ok=True)
+        self._end = self.path.stat().st_size
+
+    def records(self):
+        """(offset, length, raw) for each complete record. Cuts off a torn last record so appends stay readable."""
+        pos = 0
+        with open(self.path, "rb") as f:
+            while True:
+                head = f.read(4)
+                if len(head) < 4:
+                    break
+                (n,) = struct.unpack(">I", head)
+                raw = f.read(n)
+                if len(raw) < n:
+                    break                       # half-written last record
+                yield pos + 4, n, raw
+                pos += 4 + n
+        if pos != self._end:
+            with open(self.path, "r+b") as f:
+                f.truncate(pos)
+            self._end = pos
+
+    def __setitem__(self, block_id: bytes, block: Block) -> None:
+        with self._lock:
+            if self._loading:
+                self.index[block_id], self._loading = self._loading, None
+            else:
+                raw = block.serialize()
+                with open(self.path, "ab") as f:
+                    f.write(struct.pack(">I", len(raw)) + raw)
+                self.index[block_id] = (self._end + 4, len(raw))
+                self._end += 4 + len(raw)
+            self._remember(block_id, block)
+
+    def _remember(self, block_id: bytes, block: Block) -> None:
+        self._cache[block_id] = block
+        self._cache.move_to_end(block_id)
+        while len(self._cache) > self.CACHE:
+            self._cache.popitem(last=False)
+
+    def __getitem__(self, block_id: bytes) -> Block:
+        with self._lock:
+            block = self._cache.get(block_id)
+            if block is not None:
+                self._cache.move_to_end(block_id)
+                return block
+            offset, n = self.index[block_id]            # KeyError for unknown ids, as a dict would
+            with open(self.path, "rb") as f:
+                f.seek(offset)
+                block = Block.parse(f.read(n))
+            self._remember(block_id, block)
+            return block
+
+    def get(self, block_id: bytes, default=None):
+        try:
+            return self[block_id]
+        except KeyError:
+            return default
+
+    def __contains__(self, block_id) -> bool:
+        return block_id in self.index
+
+    def __iter__(self):
+        return iter(list(self.index))
+
+    def __len__(self) -> int:
+        return len(self.index)
+
+
+def _rss_mb() -> int:
+    try:
+        with open("/proc/self/statm") as f:                 # Linux: current resident memory
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") // 2 ** 20
+    except (OSError, ValueError):
+        pass
+    if os.name == "nt":                                      # Windows: working set of this process
+        import ctypes
+        import ctypes.wintypes as wt
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wt.DWORD), ("faults", wt.DWORD)] + [(n, ctypes.c_size_t) for n in (
+                "peak_ws", "ws", "qpp", "qp", "qpnp", "qnp", "pagefile", "peak_pagefile")]
+        c = Counters(cb=ctypes.sizeof(Counters))
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = wt.HANDLE
+        k32.K32GetProcessMemoryInfo.argtypes = [wt.HANDLE, ctypes.POINTER(Counters), wt.DWORD]
+        ok = k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb)
+        return c.ws // 2 ** 20 if ok else 0
+    else:
+        import resource                                      # elsewhere: peak resident memory
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return peak // 2 ** 20 if peak > 2 ** 24 else peak // 1024
 MAX_MEMPOOL_BYTES = 32_000_000
 BLOCK_FILL = 100_000          # bytes kept free in mined blocks (header, coinbase)
 
@@ -48,10 +179,12 @@ BLOCK_FILL = 100_000          # bytes kept free in mined blocks (header, coinbas
 def _search(prefix: bytes, target: int, key: bytes, start: int, count: int):
     """Runs in a mining worker process. The nonce is the last 8 bytes of the header."""
     from . import randomx
+    h = b""
     for nonce in range(start, start + count):
-        if int.from_bytes(randomx.hash(key, prefix + struct.pack(">Q", nonce)), "big") <= target:
-            return nonce
-    return None
+        h = randomx.hash(key, prefix + struct.pack(">Q", nonce))
+        if int.from_bytes(h, "big") <= target:
+            return nonce, h.hex()
+    return None, h.hex()
 
 
 def _kill_later(get_sock) -> threading.Timer:
@@ -130,9 +263,15 @@ class _Server(ThreadingHTTPServer):
 
 class Node:
     def __init__(self, net: str = "regtest", datadir: str | Path = ".kozane", port: int = 0,
-                 peers=(), host: str = "0.0.0.0", passphrase: str | None = None):
+                 peers=(), host: str = "0.0.0.0", passphrase: str | None = None, announce: bool = True):
         self.net, self.params = net, NETWORKS[net]
-        self.chain = Chain(self.params)
+        # announce=False (home connection): never tell peers our port, so our address is not passed around
+        self.announce = announce
+        self.hashes = 0                              # hashes tried by our miner (for the hashrate display)
+        self.last_hash = ""                          # the latest one (shown by the desktop app)
+        self.dir = Path(datadir)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.chain = Chain(self.params, store=FileBlocks(self.dir / "blocks.dat"))
         self.lock = threading.RLock()
         self.mempool: dict[bytes, Tx] = {}
         self.peers: set[str] = set(peers)        # peers given by the operator are trusted as is
@@ -142,16 +281,23 @@ class Node:
         self._syncing: set[str] = set()
         self._relay_pool = ThreadPoolExecutor(RELAY_WORKERS)
         self._relay_slots = threading.BoundedSemaphore(RELAY_QUEUE)
-        self.dir = Path(datadir)
-        self.dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.dir, 0o700)
         self.key = self._load_wallet(passphrase)
         # Secret required by /send, so a web page in a local browser cannot spend.
         self.token = secrets.token_hex(16)
+        self.counter = _Counter()
+        self._logfile = logging.handlers.RotatingFileHandler(self.dir / "node.log", maxBytes=5_000_000,
+                                                             backupCount=3)
+        self._logfile.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        log.addHandler(self._logfile)
+        log.addHandler(self.counter)
+        log.setLevel(logging.INFO)
+        log.info("KOZANE %s starting (%s)", __version__, net)
         wallet.write_private(self.dir / "rpc.token", self.token)
         self._load_blocks()
         self.running = True
         self.mining = False
+        self._miner: threading.Thread | None = None
         self.server = _Server((host, port), _handler(self))
         self.port = self.server.server_address[1]
 
@@ -165,19 +311,16 @@ class Node:
         return key
 
     def _load_blocks(self) -> None:
-        path = self.dir / "blocks.dat"
-        if path.exists():
-            data = path.read_bytes()
-            pos = 0
-            while pos + 4 <= len(data):
-                (n,) = struct.unpack(">I", data[pos:pos + 4])
-                if pos + 4 + n > len(data):
-                    break                       # drop a half-written last record
-                self.chain.add_block(Block.parse(data[pos + 4:pos + 4 + n]), verify=False)
-                pos += 4 + n
-            if pos != len(data):                  # cut off a torn last record so later appends stay readable
-                with open(path, "r+b") as f:
-                    f.truncate(pos)
+        store = self.chain.blocks
+        for offset, n, raw in store.records():      # one block at a time: the file is never all in memory
+            block = Block.parse(raw)
+            if block.header.id in store:
+                continue
+            store._loading = (offset, n)
+            try:
+                self.chain.add_block(block, verify=False)
+            finally:
+                store._loading = None
         if self.chain.tip is None:              # genesis is deterministic, so every node builds it
             p = self.params
             self._accept(mine(self.chain, None, when=p.genesis_time, parent=None, nonce=p.genesis_nonce))
@@ -186,10 +329,7 @@ class Node:
         """Call with the lock held. Stores the block and returns True if it is new."""
         if block.header.id in self.chain.blocks:
             return False
-        self.chain.add_block(block)
-        raw = block.serialize()
-        with open(self.dir / "blocks.dat", "ab") as f:
-            f.write(struct.pack(">I", len(raw)) + raw)
+        self.chain.add_block(block)             # Chain stores it, which appends it to blocks.dat
         self._refresh_mempool()
         return True
 
@@ -234,6 +374,8 @@ class Node:
                 unknown_parent = False
                 if not self._accept(block):
                     return False
+                log.info("block %d %s from %s", self.chain.meta[block.header.id].height,
+                         block.header.id.hex()[:16], origin or "self/sync")
         if unknown_parent:                      # we are missing blocks: catch up from the sender
             if origin in self.peers and origin not in self._syncing:     # no thread per unknown block
                 threading.Thread(target=self.sync, args=(origin,), daemon=True).start()
@@ -248,7 +390,7 @@ class Node:
         peers that miss something catch up through sync."""
         def send(peer):
             try:
-                _get(peer, path, self.port, body)
+                _get(peer, path, self.port if self.announce else None, body)
             except Exception:
                 pass
             finally:
@@ -262,9 +404,12 @@ class Node:
 
     def info(self) -> dict:
         with self.lock:
-            return {"net": self.net, "height": self.chain.height, "tip": self.chain.tip.hex(),
+            return {"net": self.net, "version": __version__, "height": self.chain.height,
+                    "tip": self.chain.tip.hex(), "tip_time": self.chain.meta[self.chain.tip].header.time,
                     "mempool": len(self.mempool), "peers": sorted(self.peers),
-                    "address": composite.format_address(self.key.address)}
+                    "address": composite.format_address(self.key.address), "mining": self.mining,
+                    "rss_mb": _rss_mb(), "warnings": self.counter.warnings, "errors": self.counter.errors,
+                    **({"app_latest": APP_LATEST} if APP_LATEST else {})}
 
     def main_ids(self, start: int) -> list[str]:
         with self.lock:
@@ -283,7 +428,11 @@ class Node:
         try:
             self._sync(peer)
             failed = False
-        except Exception:                          # a hostile peer must never kill the sync loop
+        except EXPECTED as e:                      # a hostile peer must never kill the sync loop
+            log.warning("sync with %s failed: %r", peer, e)
+            failed = True
+        except Exception:
+            log.exception("sync with %s failed unexpectedly", peer)
             failed = True
         finally:
             self._syncing.discard(peer)
@@ -296,7 +445,7 @@ class Node:
 
     def _sync(self, peer: str) -> None:
         deadline = time.monotonic() + SYNC_BUDGET
-        info = json.loads(_get(peer, "/info", self.port))
+        info = json.loads(_get(peer, "/info", self.port if self.announce else None))
         if info["net"] != self.net:
             if peer not in self._fixed:
                 with self._peer_lock:
@@ -387,6 +536,7 @@ class Node:
         try:
             return block_template(self.chain, address, self._select_txs(), when=when)
         except ValidationError:
+            log.exception("invalid transaction selection; mining an empty block")
             self._refresh_mempool()
             return block_template(self.chain, address, [], when=when)
 
@@ -395,6 +545,7 @@ class Node:
         try:
             self.submit_block(block)
         except ValidationError:
+            log.exception("our own block was rejected")
             with self.lock:
                 self._refresh_mempool()
 
@@ -404,11 +555,14 @@ class Node:
         while self.running and self.mining:
             with self.lock:
                 tip = self.chain.tip
-                last = self.chain.blocks[tip].header.time
+                last = self.chain.meta[tip].header.time
                 header, all_txs, key = self._template(address, last)
             header = replace(header, nonce=random.getrandbits(48))
             for _ in range(50):                 # check now and then whether the tip changed
-                if pow_hash(header.serialize(), key) <= header.target:
+                self.hashes += 1
+                value = pow_hash(header.serialize(), key)
+                self.last_hash = f"{value:064x}"
+                if value <= header.target:
                     self._mined(Block(header, all_txs))
                     break
                 header = replace(header, nonce=header.nonce + 1)
@@ -426,6 +580,80 @@ class Node:
         self.submit_tx(tx)
         return tx
 
+    def wallet_summary(self) -> dict:
+        """Our coins: spendable now, immature mining rewards, and coins still waiting in the mempool."""
+        with self.lock:
+            me, next_height = self.key.address, self.chain.height + 1
+            spendable = immature = 0
+            for address, amount, born, coinbase in self.chain.utxo.values():
+                if address != me:
+                    continue
+                if coinbase and next_height - born < self.params.coinbase_maturity:
+                    immature += amount
+                else:
+                    spendable += amount
+            spent = {o for t in self.mempool.values() for o in t.inputs}
+            pending_out = sum(self.chain.utxo[o][1] for o in spent if o in self.chain.utxo and self.chain.utxo[o][0] == me)
+            pending_in = sum(a for t in self.mempool.values() for addr, a in t.outputs if addr == me)
+            return {"spendable": spendable, "immature": immature, "pending_out": pending_out, "pending_in": pending_in}
+
+    def history(self, limit: int = 100) -> list[dict]:
+        """Our payments, receipts and mining rewards on the main chain (newest first), then the mempool.
+        Walks the whole chain, but only the small in-memory summaries (no disk reads)."""
+        me = self.key.address
+        with self.lock:
+            ids, block_id = [], self.chain.tip
+            while block_id is not None:
+                ids.append(block_id)
+                block_id = self.chain.meta[block_id].parent
+            height = self.chain.height
+            blocks = [self.chain.meta[i] for i in reversed(ids)]
+            pool = list(self.mempool.values())
+        owner: dict = {}                       # (txid, index) -> (address, amount)
+        events = []
+
+        def event(tx, h, when):
+            ins = [owner.get(o, (None, 0)) for o in tx.inputs]
+            mine_in = sum(a for addr, a in ins if addr == me)
+            mine_out = sum(a for addr, a in tx.outputs if addr == me)
+            if tx.is_coinbase:
+                if mine_out:
+                    events.append({"kind": "mined", "amount": mine_out, "peer": "", "height": h, "time": when,
+                                   "txid": tx.txid.hex()})
+            elif mine_in:
+                others = [addr for addr, a in tx.outputs if addr != me]
+                fee = mine_in - sum(a for _, a in tx.outputs) if all(addr == me for addr, _ in ins) else 0
+                events.append({"kind": "out", "amount": -(mine_in - mine_out), "fee": fee,
+                               "peer": composite.format_address(others[0]) if others else "",
+                               "height": h, "time": when, "txid": tx.txid.hex()})
+            elif mine_out:
+                sender = next((addr for addr, _ in ins if addr), None)
+                events.append({"kind": "in", "amount": mine_out, "peer": composite.format_address(sender) if sender else "",
+                               "height": h, "time": when, "txid": tx.txid.hex()})
+            for i, out in enumerate(tx.outputs):
+                owner[(tx.txid, i)] = out
+
+        for m in blocks:
+            for tx in m.txs:
+                event(tx, m.height, m.header.time)
+        for tx in pool:
+            event(tx, None, None)
+        for e in events:
+            e["confirmations"] = 0 if e["height"] is None else height - e["height"] + 1
+        return events[::-1][:limit]
+
+    def recent_blocks(self, n: int = 40) -> list[dict]:
+        """The last n blocks of the main chain, oldest first."""
+        with self.lock:
+            out, block_id = [], self.chain.tip
+            while block_id is not None and len(out) < n:
+                m = self.chain.meta[block_id]
+                cb = m.txs[0].outputs
+                out.append({"height": m.height, "id": block_id.hex(), "time": m.header.time,
+                            "txs": len(m.txs), "mine": bool(cb) and cb[0][0] == self.key.address})
+                block_id = m.parent
+            return out[::-1]
+
     def balance(self, address: bytes) -> int:
         with self.lock:
             return self.chain.balance(address)
@@ -438,12 +666,15 @@ class Node:
             while self.running and self.mining:
                 with self.lock:
                     tip = self.chain.tip
-                    last = self.chain.blocks[tip].header.time
+                    last = self.chain.meta[tip].header.time
                     header, all_txs, key = self._template(address, last)
                 prefix = header.serialize()[:-8]
                 base = random.getrandbits(48)
                 jobs = [(prefix, header.target, key, base + i * 60, 60) for i in range(n)]   # about one second of work each
-                for nonce in pool.starmap(_search, jobs):
+                results = pool.starmap(_search, jobs)
+                self.hashes += 60 * n
+                self.last_hash = results[-1][1]
+                for nonce, _ in results:
                     if nonce is not None and self.chain.tip == tip:
                         self._mined(Block(replace(header, nonce=nonce), all_txs))
                         break
@@ -453,13 +684,23 @@ class Node:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         threading.Thread(target=self._sync_loop, daemon=True).start()
         if mining:
-            self.mining = True
-            target, args = (self._mine_loop, ()) if procs <= 1 else (self._mine_loop_procs, (procs,))
-            threading.Thread(target=target, args=args, daemon=True).start()
+            self.set_mining(True, procs)
         return self
+
+    def set_mining(self, on: bool, procs: int = 1) -> None:
+        """Start or stop mining while the node runs. A stopping miner finishes its current round."""
+        self.mining = on
+        if on and not (self._miner and self._miner.is_alive()):
+            target, args = (self._mine_loop, ()) if procs <= 1 else (self._mine_loop_procs, (procs,))
+            self._miner = threading.Thread(target=target, args=args, daemon=True)
+            self._miner.start()
 
     def stop(self) -> None:
         self.running = False
+        self.mining = False
+        log.removeHandler(self.counter)
+        log.removeHandler(self._logfile)
+        self._logfile.close()
         self._relay_pool.shutdown(wait=False, cancel_futures=True)
         if getattr(self, "_serving", False):          # shutdown() would block forever if never started
             self.server.shutdown()
@@ -530,7 +771,11 @@ def _handler(node: Node):
                     req = json.loads(body)
                     tx = node.send(composite.parse_address(req["to"]), int(req["amount"]))
                     return self._reply(200, {"txid": tx.txid.hex()})
-            except Exception as e:                  # bad input must never crash a request
+            except EXPECTED as e:                   # bad input must never crash a request
+                log.warning("rejected POST %s from %s: %r", self.path, self.client_address[0], e)
+                return self._reply(400, {"error": str(e)})
+            except Exception as e:
+                log.exception("POST %s from %s failed", self.path, self.client_address[0])
                 return self._reply(400, {"error": str(e)})
             self._reply(404, {"error": "not found"})
 

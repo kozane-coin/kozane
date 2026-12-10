@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOZANE app: testnet guide (Mac)</title>
+<style>
+:root { --bg:#f6f7f9; --line:#e4e7ec; --text:#101828; --dim:#475467; --faint:#98a2b3; --brand:#e5931a; --brand-soft:#fdf3e3; --test:#f79009; --good:#027a48; --good-soft:#ecfdf3; --warn-soft:#fffaeb; --mono:ui-monospace,"Cascadia Mono",Consolas,monospace; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI",system-ui,-apple-system,sans-serif; font-size: 15px; line-height: 1.85; border-top: 6px solid var(--test); }
+main { width: min(820px, 100% - 40px); margin: 0 auto; padding: 40px 0 80px; }
+header { display: flex; align-items: center; gap: 12px; }
+header b { letter-spacing: .18em; font-size: 15px; }
+.tag { display: inline-block; font-size: 12px; font-weight: 700; color: #b54708; background: var(--brand-soft); padding: 1px 8px; border-radius: 4px; letter-spacing: .06em; }
+h1 { font-size: 28px; line-height: 1.4; margin: 18px 0 8px; }
+h2 { font-size: 20px; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+h2 .n { color: var(--brand); font-family: var(--mono); margin-right: 10px; }
+h3 { font-size: 16px; margin: 26px 0 6px; }
+p, li { color: var(--dim); } p b, li b { color: var(--text); }
+.lead { font-size: 16px; color: var(--text); }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 18px 22px; margin: 14px 0; }
+.note { background: var(--warn-soft); border: 1px solid #fedf89; border-radius: 8px; padding: 14px 18px; margin: 14px 0; color: #7a2e0e; }
+.note p, .note li { color: #7a2e0e; }
+.ok { background: var(--good-soft); border: 1px solid #a6f4c5; border-radius: 8px; padding: 14px 18px; margin: 14px 0; }
+.ok p { color: #05603a; margin: 0; }
+figure { margin: 16px 0; } figure img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; display: block; }
+figcaption { font-size: 13px; color: var(--faint); margin-top: 6px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+code, .addr { font-family: var(--mono); font-size: 13px; background: #f2f4f7; padding: 1px 6px; border-radius: 4px; color: var(--text); }
+.addr { display: block; word-break: break-all; padding: 10px 12px; line-height: 1.6; margin: 8px 0; user-select: all; }
+ol li, ul li { margin: 4px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; } td, th { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; } th { color: var(--dim); font-weight: 600; white-space: nowrap; }
+a { color: #175cd3; }
+footer { margin-top: 56px; font-size: 13px; color: var(--faint); }
+@media (max-width: 640px) { .pair { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<header><b>KOZANE</b><span class="tag">TESTNET</span></header>
+<h1>KOZANE app<br>Guide to joining the testnet (Mac)</h1>
+<p class="lead">To make it easier for everyone to take part in testing, we made a Mac app you can use from a window.<br>No technical setup is needed: download it, open it, and you can try mining and payments.</p>
+
+<h2><span class="n">01</span>What you need</h2>
+<ul>
+  <li>A Mac with Apple silicon (M1 or later), macOS 12 or later<br><small>Intel Macs are not supported yet.</small></li>
+  <li>An internet connection</li>
+  <li>2 GB of free memory (about 0.3 GB more for each extra CPU used for mining)</li>
+</ul>
+
+<h2><span class="n">02</span>Open the app</h2>
+<ol>
+  <li>Double-click the downloaded <code>KOZANE-mac-arm64-x.y.z.zip</code> to unzip it.</li>
+  <li>Open the <b>KOZANE</b> folder and double-click <b>KOZANE.app</b>.</li>
+  <li>The first time, macOS says the app was "not opened", because the app is new and not yet notarized by Apple. Click <b>Done</b> (not "Move to Trash").</li>
+</ol>
+<figure style="max-width:340px"><img src="images/mac-blocked.png" alt="KOZANE.app Not Opened"><figcaption>1. Click "Done" (screens shown in Japanese)</figcaption></figure>
+<ol start="4">
+  <li>Open <b>System Settings → Privacy &amp; Security</b> and scroll down. Next to "KOZANE.app was blocked to protect your Mac", click <b>Open Anyway</b>.</li>
+</ol>
+<figure><img src="images/mac-settings.png" alt="Privacy &amp; Security: Open Anyway"><figcaption>2. Click "Open Anyway"</figcaption></figure>
+<ol start="5">
+  <li>In the confirmation window, click <b>Open Anyway</b> again and enter your Mac password (or use Touch ID).</li>
+</ol>
+<figure style="max-width:340px"><img src="images/mac-open.png" alt="Open KOZANE.app?"><figcaption>3. Click "Open Anyway"</figcaption></figure>
+<ol start="6">
+  <li>If asked whether KOZANE may "find devices on local networks", you can click <b>Don't Allow</b>. KOZANE only talks to nodes on the internet, never to devices in your home.</li>
+</ol>
+<figure style="max-width:340px"><img src="images/mac-network.png" alt="Allow KOZANE to find devices on local networks?"><figcaption>4. "Don't Allow" is fine</figcaption></figure>
+<p>These windows do not appear again. You can move the KOZANE folder anywhere you like, such as Applications.</p>
+
+<h3>About security software warnings</h3>
+<div class="note">
+  <p>KOZANE includes a <b>mining</b> feature, which keeps the cryptocurrency's network running. Because of this, security software <b>may show a warning by mistake. It is not malware.</b></p>
+  <ul>
+    <li>Mining only runs after you press "Start mining". It never starts on its own.</li>
+    <li>You can check that your download is genuine against the SHA-256 shown on <a href="https://kozane.org/#download">kozane.org</a>.</li>
+    <li>All of the app's source code is public on <a href="https://github.com/kozane-coin">GitHub</a>.</li>
+  </ul>
+  <p>If you are unsure, please do not run it.</p>
+</div>
+
+<h2><span class="n">03</span>First-time setup (about a minute)</h2>
+<ol>
+  <li><b>Accept the notes</b>: confirm that testnet coins have no value, tick the boxes and continue.</li>
+  <li><b>Choose how to connect</b>: <b>Home connection (recommended)</b> is right for most people. Your IP address is not shared with other participants and no incoming connections are accepted.</li>
+  <li><b>Create a wallet</b>: choose "Create a new one" and set a password (on the testnet you may leave it empty). The four kinds of keys are created one by one.</li>
+  <li><b>Backup</b>: "Save a backup…" saves the wallet file somewhere else. You may skip this on the testnet.</li>
+</ol>
+
+<h2><span class="n">04</span>The main screen</h2>
+<figure><img src="images/app-home.png" alt="KOZANE app main screen"><figcaption>The main screen (shown in Japanese; switch to English in Settings)</figcaption></figure>
+<table>
+  <tr><th>Balance</th><td>Coins you can spend. Mined coins become spendable <b>after 100 blocks (about 3 h 20 min)</b>; until then they are shown as "Not yet spendable".</td></tr>
+  <tr><th>Your address</th><td>Your receiving address, starting with <code>kz1</code>. "Copy" copies it.</td></tr>
+  <tr><th>Mining</th><td>Start and stop with the button. The CPU slider chooses how many CPUs to use (change it while mining is stopped).</td></tr>
+  <tr><th>Network</th><td>Block height and total speed. Each new block drops in from above; orange plates are blocks you found.</td></tr>
+  <tr><th>History</th><td>Your mining rewards, received and sent payments. They become "Confirmed" as blocks build on them.</td></tr>
+</table>
+
+<h2><span class="n">05</span>What we would like you to try</h2>
+<h3>1. Mining</h3>
+<ol>
+  <li>Press <b>Start mining</b> at the top right.</li>
+  <li>When hashes scroll by under "hash" and "Speed" shows H/s, it is working.</li>
+  <li>When you find a block, 50 KOZN appears under "Not yet spendable".</li>
+</ol>
+<p>Mining uses a lot of CPU and electricity. On a MacBook, watch the temperature and use fewer CPUs.</p>
+
+<h3>2. Sending</h3>
+<p>Once you have a spendable balance, try a payment. If you have no one to send to, use the address of our test node.</p>
+<div class="card">
+  <p style="margin:0 0 4px"><b>Test address (our testnet node)</b></p>
+  <span class="addr">kz169e885e927a5882387cc88b9cd1f684880164fe04f804979c99516642a30d42a729f9d76580bce0ac9f6b3e561831e2d2a1e4cbd1c524eab16fa6beb3e67b92658558819</span>
+</div>
+<ol>
+  <li>Press <b>Send</b> and paste the address above.</li>
+  <li>Enter an amount (for example <code>1</code>), press <b>Review</b>, check it, then press <b>Sign and send</b>.</li>
+  <li>The four signatures are added one by one and the payment is sent. Once it is in a block, its status in History starts counting confirmations.</li>
+</ol>
+<p>If friends are testing too, exchange the addresses or QR codes shown under <b>Receive</b> and send to each other.</p>
+
+<h3>3. Also</h3>
+<ul>
+  <li>Close the app and open it again (it continues where it left off)</li>
+  <li>Switch the language (日本語 / English) from the gear icon at the top right</li>
+</ul>
+
+<h2><span class="n">06</span>Bugs and feedback</h2>
+<p>If something goes wrong, or something is hard to understand, please let us know.</p>
+<div class="card">
+  <p style="margin:0">Email: <a href="mailto:kozane.info@gmail.com">kozane.info@gmail.com</a><br>X: <a href="https://x.com/kozane_coin">@kozane_coin</a></p>
+</div>
+<p>These help us find the cause:</p>
+<ul>
+  <li>The app version (shown in Settings, under the gear icon)</li>
+  <li>What you did and what happened</li>
+  <li>A screenshot</li>
+  <li>The log file (Settings → "Log (for bug reports)")</li>
+</ul>
+<div class="note"><p><b>Never send</b> your wallet file (<code>.json</code>) or password. We will never ask for them.</p></div>
+
+<h2><span class="n">07</span>Good to know</h2>
+<ul>
+  <li><b>Testnet coins have no value.</b> Do not buy or sell them. They do not carry over to the mainnet.</li>
+  <li>The testnet may be reset without notice.</li>
+  <li>When a new version is out, a notice appears at the top of the app. Click it to open <a href="https://kozane.org/#download">kozane.org</a>.</li>
+  <li>Data is stored in <code>~/Library/Application Support/KOZANE</code>. To remove the app, delete the KOZANE folder and that folder (in Finder, press ⌘+Shift+G and enter the path to open it).</li>
+  <li>The mainnet is planned to start on <b>Saturday 12 December 2026, 09:00 UTC (18:00 JST)</b>. News is posted on X at <a href="https://x.com/kozane_coin">@kozane_coin</a>.</li>
+  <li>Taking part in this project, including mining, holding or trading, is entirely at your own risk. We accept no liability for any loss.</li>
+</ul>
+
+<footer>© The KOZANE developers · <a href="https://kozane.org">kozane.org</a></footer>
+</main>
+</body>
+</html>

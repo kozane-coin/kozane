@@ -8,6 +8,7 @@ from __future__ import annotations
 import struct
 import time as _time
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 from . import composite, randomx
 from .composite import h2
@@ -209,20 +210,31 @@ def merkle_root(txs) -> bytes:
     return layer[0]
 
 
+class TxSummary(NamedTuple):
+    """What a wallet needs from a confirmed transaction, without the large keys and signatures."""
+    txid: bytes
+    is_coinbase: bool
+    inputs: tuple
+    outputs: tuple
+
+
 @dataclass
 class _Meta:
     height: int
     work: int
     parent: bytes | None
+    header: Header
+    txs: tuple                          # TxSummary per transaction, kept in memory; full blocks live in Chain.blocks
 
 
 @dataclass
 class Chain:
     params: Params = field(default_factory=Params)
     now: callable = _time.time
+    store: object = None                # where full blocks go: a dict (default) or node.FileBlocks
 
     def __post_init__(self):
-        self.blocks: dict[bytes, Block] = {}
+        self.blocks = {} if self.store is None else self.store      # block id -> Block
         self.meta: dict[bytes, _Meta] = {}
         self.tip: bytes | None = None
         self.utxo: dict = {}              # (txid, index) -> (address, amount, height, coinbase?)
@@ -232,12 +244,13 @@ class Chain:
     def height(self) -> int:
         return self.meta[self.tip].height if self.tip else -1
 
-    def _ancestors(self, block_id: bytes, count: int) -> list[Block]:
-        """Up to count blocks from block_id towards genesis (newest first)."""
+    def _ancestors(self, block_id: bytes, count: int) -> list[Header]:
+        """Up to count headers from block_id towards genesis (newest first). Memory only, no disk reads."""
         out = []
         while block_id is not None and len(out) < count:
-            out.append(self.blocks[block_id])
-            block_id = self.meta[block_id].parent
+            m = self.meta[block_id]
+            out.append(m.header)
+            block_id = m.parent
         return out
 
     def next_target(self, parent: bytes | None) -> int:
@@ -250,9 +263,9 @@ class Chain:
         if k < 1:
             return p.max_target
         expected = k * p.target_spacing
-        actual = recent[0].header.time - recent[-1].header.time
+        actual = recent[0].time - recent[-1].time
         actual = max(expected // 4, min(expected * 4, actual))
-        average = sum(b.header.target for b in recent[:k]) // k
+        average = sum(h.target for h in recent[:k]) // k
         return max(1, min(p.max_target, average * actual // expected))
 
     def pow_key(self, parent: bytes | None) -> bytes:
@@ -339,9 +352,12 @@ class Chain:
         if block_id == self.tip:
             return dict(self.utxo)
         utxo: dict = {}
-        branch = self._ancestors(block_id, 1 << 62)[::-1] if block_id else []
-        for height, block in enumerate(branch):
-            self._apply(block, utxo, height, verify=False)   # already validated, skip signatures
+        branch = []                         # rare (a block on a side branch): replays that branch from genesis
+        while block_id is not None:
+            branch.append(block_id)
+            block_id = self.meta[block_id].parent
+        for height, bid in enumerate(reversed(branch)):
+            self._apply(self.blocks[bid], utxo, height, verify=False)   # already validated, skip signatures
         return utxo
 
     def add_block(self, block: Block, verify: bool = True) -> bool:
@@ -366,7 +382,7 @@ class Chain:
             raise ValidationError("wrong difficulty target")
         # Cheap checks first, the expensive RandomX hash after them.
         if parent is not None:
-            past = sorted(b.header.time for b in self._ancestors(parent, 11))
+            past = sorted(x.time for x in self._ancestors(parent, 11))
             if h.time <= past[len(past) // 2]:
                 raise ValidationError("timestamp too old")
         if h.time > self.now() + p.max_future_drift:
@@ -385,7 +401,8 @@ class Chain:
 
         work = (1 << 256) // (h.target + 1) + (self.meta[parent].work if parent else 0)
         self.blocks[block_id] = block
-        self.meta[block_id] = _Meta(height, work, parent)
+        self.meta[block_id] = _Meta(height, work, parent, h,
+                                    tuple(TxSummary(t.txid, t.is_coinbase, t.inputs, t.outputs) for t in block.txs))
         # Fork choice: passed checkpoints first, then work. Otherwise a branch that forks below a
         # checkpoint and never reaches its height could win on work alone.
         if self.tip is None or (self._checkpoints_passed(height), work) > \

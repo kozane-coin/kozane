@@ -1,11 +1,12 @@
 """Command line.
 
-  python -m kozane node [--net test] [--port 9333] [--peer HOST:PORT ...] [--datadir DIR] [--mine [--threads N]]
+  python -m kozane node [--net test] [--port 9333] [--peer HOST:PORT ...] [--datadir DIR] [--mine [--threads N]] [--bot]
   python -m kozane info    [--rpc 127.0.0.1:9333]
   python -m kozane balance [kz1...] [--rpc ...]
   python -m kozane send kz1... AMOUNT [--rpc ...]
   python -m kozane genesis    [--threads N]       search for the genesis nonce (launch day)
   python -m kozane checkpoint [--depth 100]       print a line to add to the checkpoints
+  python -m kozane selftest                       check the native libraries (run after setup)
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from .chain import COIN
 
 DEFAULT_PORT = {"main": 9333, "test": 19333, "regtest": 29333}
 # Peers used when --peer is omitted (always-on seed nodes). Fill in before launch.
-SEEDS = {"main": [], "test": [], "regtest": []}
+SEEDS = {"main": [], "test": ["54.68.89.32:19333", "15.168.199.186:19333", "47.131.77.66:19333"], "regtest": []}
 
 
 def _call(rpc: str, path: str, body: dict | None = None, token: str | None = None):
@@ -37,7 +38,7 @@ def _call(rpc: str, path: str, body: dict | None = None, token: str | None = Non
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="kozane")
-    ap.add_argument("command", choices=["node", "info", "balance", "send", "genesis", "checkpoint"])
+    ap.add_argument("command", choices=["node", "info", "balance", "send", "genesis", "checkpoint", "selftest"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--net", default="test", choices=list(DEFAULT_PORT))
     ap.add_argument("--port", type=int)
@@ -46,6 +47,7 @@ def main(argv=None) -> None:
     ap.add_argument("--mine", action="store_true")
     ap.add_argument("--threads", type=int, default=1, help="number of mining processes (~256 MB each)")
     ap.add_argument("--depth", type=int, default=100)
+    ap.add_argument("--bot", action="store_true", help="test networks: random payments and mining")
     ap.add_argument("--encrypt", action="store_true", help="encrypt the wallet with a passphrase (always on main)")
     ap.add_argument("--rpc", help="node HOST:PORT (default: local node on the default port)")
     a = ap.parse_args(argv)
@@ -61,6 +63,9 @@ def main(argv=None) -> None:
         except WalletError as e:
             raise SystemExit(f"error: {e}")
         node.start(mining=a.mine, procs=a.threads)
+        if a.bot:
+            from .bot import start as start_bot
+            start_bot(node)
         print(f"KOZANE {a.net} node started: port {node.port}, address {node.info()['address']}", flush=True)
         try:
             while True:
@@ -82,6 +87,8 @@ def main(argv=None) -> None:
             raise SystemExit(f"error: {token_file} not found (start the node first, or pass --datadir)")
         r = _call(rpc, "/send", {"to": to, "amount": round(float(amount) * COIN)}, token_file.read_text().strip())
         print("sent. txid:", r["txid"])
+    elif a.command == "selftest":
+        _selftest()
     elif a.command == "genesis":
         _genesis(a.net, max(1, a.threads))
     elif a.command == "checkpoint":
@@ -110,6 +117,19 @@ def _passphrase(a, path: Path) -> str | None:
         if len(p) >= 8 and p == getpass.getpass("repeat: "):
             return p
         print("Use 8+ characters and type the same passphrase twice.")
+
+
+def _selftest() -> None:
+    """RandomX must be built with the KOZANE salt, or this node would follow a different chain."""
+    from . import randomx
+    from .composite import CompositePrivateKey, verify
+    got = randomx.hash(b"test key 000", b"This is a test").hex()
+    if got != "26fafcfc7203a99253504756ee44bef7fc2c113d89440de4e9e14886de68f9c7":
+        raise SystemExit(f"FAILED: RandomX is not built with the KOZANE salt (got {got[:16]}...)")
+    k = CompositePrivateKey.generate()
+    if not verify(k.address, k.public, k.sign(b"selftest"), b"selftest"):
+        raise SystemExit("FAILED: composite signature")
+    print("selftest OK: RandomX (KOZANE salt), Ed25519, RSA-3072, ML-DSA-65, SLH-DSA-192s")
 
 
 def _genesis(net: str, procs: int) -> None:

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOZANE アプリ テスト参加の手順書（Mac）</title>
+<style>
+:root { --bg:#f6f7f9; --line:#e4e7ec; --text:#101828; --dim:#475467; --faint:#98a2b3; --brand:#e5931a; --brand-soft:#fdf3e3; --test:#f79009; --good:#027a48; --good-soft:#ecfdf3; --warn-soft:#fffaeb; --mono:ui-monospace,"Cascadia Mono",Consolas,monospace; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: "Hiragino Kaku Gothic ProN","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif; font-size: 15px; line-height: 1.85; border-top: 6px solid var(--test); }
+main { width: min(820px, 100% - 40px); margin: 0 auto; padding: 40px 0 80px; }
+header { display: flex; align-items: center; gap: 12px; }
+header b { letter-spacing: .18em; font-size: 15px; }
+.tag { display: inline-block; font-size: 12px; font-weight: 700; color: #b54708; background: var(--brand-soft); padding: 1px 8px; border-radius: 4px; letter-spacing: .06em; }
+h1 { font-size: 28px; line-height: 1.4; margin: 18px 0 8px; }
+h2 { font-size: 20px; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+h2 .n { color: var(--brand); font-family: var(--mono); margin-right: 10px; }
+h3 { font-size: 16px; margin: 26px 0 6px; }
+p, li { color: var(--dim); } p b, li b { color: var(--text); }
+.lead { font-size: 16px; color: var(--text); }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 18px 22px; margin: 14px 0; }
+.note { background: var(--warn-soft); border: 1px solid #fedf89; border-radius: 8px; padding: 14px 18px; margin: 14px 0; color: #7a2e0e; }
+.note p, .note li { color: #7a2e0e; }
+.ok { background: var(--good-soft); border: 1px solid #a6f4c5; border-radius: 8px; padding: 14px 18px; margin: 14px 0; }
+.ok p { color: #05603a; margin: 0; }
+figure { margin: 16px 0; } figure img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; display: block; }
+figcaption { font-size: 13px; color: var(--faint); margin-top: 6px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+code, .addr { font-family: var(--mono); font-size: 13px; background: #f2f4f7; padding: 1px 6px; border-radius: 4px; color: var(--text); }
+.addr { display: block; word-break: break-all; padding: 10px 12px; line-height: 1.6; margin: 8px 0; user-select: all; }
+ol li, ul li { margin: 4px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; } td, th { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; } th { color: var(--dim); font-weight: 600; white-space: nowrap; }
+a { color: #175cd3; }
+footer { margin-top: 56px; font-size: 13px; color: var(--faint); }
+@media (max-width: 640px) { .pair { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<header><b>KOZANE</b><span class="tag">TESTNET</span></header>
+<h1>KOZANE アプリ<br>テスト参加の手順書（Mac）</h1>
+<p class="lead">皆さんにより気軽にテストへ参加していただけるよう、画面で操作できる Mac アプリを用意しました！<br>専門的なインストールは必要ありません。ダウンロードして起動するだけで、採掘や送金のテストに参加できます。</p>
+
+<h2><span class="n">01</span>用意するもの</h2>
+<ul>
+  <li>Apple シリコン（M1 以降）の Mac、macOS 12 以降<br><small>Intel 製の Mac には、まだ対応していません。</small></li>
+  <li>インターネット接続</li>
+  <li>メモリ 2GB 以上の空き（採掘で使う CPU を増やすと、1つにつき約 0.3GB 増えます）</li>
+</ul>
+
+<h2><span class="n">02</span>起動する</h2>
+<ol>
+  <li>ダウンロードした <code>KOZANE-mac-arm64-○○.zip</code> をダブルクリックして展開します。</li>
+  <li>できた <b>KOZANE</b> フォルダの中の <b>KOZANE.app</b> をダブルクリックします。</li>
+  <li>初回は「開いていません」という警告が出ます。新しいアプリで、まだ Apple の認証（公証）を受けていないためです。<b>「完了」</b>を押してください（「ゴミ箱に入れる」は押さないでください）。</li>
+</ol>
+<figure style="max-width:340px"><img src="images/mac-blocked.png" alt="KOZANE.app は開いていません"><figcaption>① 「完了」を押す</figcaption></figure>
+<ol start="4">
+  <li><b>「システム設定」→「プライバシーとセキュリティ」</b>を開き、下の方へスクロールします。「"KOZANE.app" がブロックされました」の横の<b>「このまま開く」</b>を押します。</li>
+</ol>
+<figure><img src="images/mac-settings.png" alt="プライバシーとセキュリティ: このまま開く"><figcaption>② 「このまま開く」を押す</figcaption></figure>
+<ol start="5">
+  <li>確認の画面が出たら、もう一度<b>「このまま開く」</b>を押し、Mac のパスワード（または Touch ID）を入れます。</li>
+</ol>
+<figure style="max-width:340px"><img src="images/mac-open.png" alt="KOZANE.app を開きますか?"><figcaption>③ 「このまま開く」を押す</figcaption></figure>
+<ol start="6">
+  <li>「ローカルネットワーク上のデバイスを見つけることを許可しますか?」と聞かれたら、<b>「許可しない」</b>で大丈夫です。KOZANE はインターネット上のノードとだけ通信し、家の中の機器とは通信しません。</li>
+</ol>
+<figure style="max-width:340px"><img src="images/mac-network.png" alt="ローカルネットワーク上のデバイスを見つけることを許可しますか?"><figcaption>④ 「許可しない」で大丈夫です</figcaption></figure>
+<p>2回目からは、これらの画面は出ません。KOZANE フォルダは「アプリケーション」など好きな場所へ移して使えます。</p>
+
+<h3>セキュリティソフトの警告について</h3>
+<div class="note">
+  <p>KOZANE には、仮想通貨のネットワークを維持するための<b>マイニング（採掘）機能</b>があります。そのため、セキュリティソフトが<b>誤って警告を出すことがあります。しかし、マルウェアではありません。</b></p>
+  <ul>
+    <li>採掘は、あなたが「採掘を開始」を押したときだけ動きます。勝手には始まりません。</li>
+    <li>ダウンロードしたファイルが本物かどうかは、<a href="https://kozane.org/#download">kozane.org</a> に載っている SHA-256 と照らし合わせて確かめられます。</li>
+    <li>アプリのソースコードは <a href="https://github.com/kozane-coin">GitHub</a> ですべて公開しています。</li>
+  </ul>
+  <p>ご不安な場合は、無理に実行しないでください。</p>
+</div>
+
+<h2><span class="n">03</span>はじめの設定（初回だけ、1分ほど）</h2>
+<ol>
+  <li><b>注意事項に同意する</b> … テストネットのコインに価値はないことなどを確認し、チェックを入れて進みます。</li>
+  <li><b>接続のしかたを選ぶ</b> … ふつうは<b>「家庭回線モード」（おすすめ）</b>のままで大丈夫です。あなたの IP アドレスをほかの参加者に知らせず、外からの接続も受け付けません。</li>
+  <li><b>ウォレットを作る</b> … 「新しく作る」を選び、パスワードを決めます（テストネットでは空のままでも構いません）。4種類の鍵が順に作られます。</li>
+  <li><b>バックアップ</b> … 「バックアップを保存…」で、ウォレットファイルを別の場所に保存できます。テストネットでは省略しても構いません。</li>
+</ol>
+
+<h2><span class="n">04</span>画面の見かた</h2>
+<figure><img src="images/app-home.png" alt="KOZANE アプリのホーム画面"><figcaption>ホーム画面（例）</figcaption></figure>
+<table>
+  <tr><th>残高</th><td>使えるコインの量です。採掘したコインは、<b>100 ブロック後（約3時間20分後）</b>に使えるようになります。それまでは「使えるまで待ち」に表示されます。</td></tr>
+  <tr><th>あなたのアドレス</th><td><code>kz1</code> で始まる、あなたの受け取り用アドレスです。「コピー」で写せます。</td></tr>
+  <tr><th>採掘</th><td>ボタンで開始・停止します。CPU のつまみで、使う CPU の数を選べます（採掘を止めているときに変えられます）。</td></tr>
+  <tr><th>ネットワーク</th><td>ブロックの高さや、全体の速さです。新しいブロックが見つかると、上から札が刺さります。オレンジの札は、あなたが見つけたブロックです。</td></tr>
+  <tr><th>履歴</th><td>採掘・受け取り・送金の記録です。承認が進むと「確定」になります。</td></tr>
+</table>
+
+<h2><span class="n">05</span>試していただきたいこと</h2>
+<h3>① 採掘</h3>
+<ol>
+  <li>右上の<b>「採掘を開始」</b>を押します。</li>
+  <li>「hash」の欄で数字が流れ、「速さ」に H/s が表示されれば動いています。</li>
+  <li>ブロックを見つけると、50 KOZN が「使えるまで待ち」に入ります。</li>
+</ol>
+<p>採掘中は CPU を多く使い、電気代がかかります。MacBook は発熱に注意して、CPU の数を少なめにしてください。</p>
+
+<h3>② 送金</h3>
+<p>使える残高ができたら、送金を試せます。送り先が手元にない場合は、運営のテスト用ノードのアドレスを使ってください。</p>
+<div class="card">
+  <p style="margin:0 0 4px"><b>テスト用の送り先（運営のテストノード）</b></p>
+  <span class="addr">kz169e885e927a5882387cc88b9cd1f684880164fe04f804979c99516642a30d42a729f9d76580bce0ac9f6b3e561831e2d2a1e4cbd1c524eab16fa6beb3e67b92658558819</span>
+</div>
+<ol>
+  <li><b>「送る」</b>を押し、宛先に上のアドレスを貼り付けます。</li>
+  <li>金額（例: <code>1</code>）を入れて<b>「確認へ」</b>、内容を確かめて<b>「署名して送る」</b>を押します。</li>
+  <li>4つの署名が順に付いて送信されます。次のブロックに入ると、履歴の状態が承認に変わっていきます。</li>
+</ol>
+<p>お友だちと参加している場合は、<b>「受け取る」</b>で表示されるアドレスや QR コードを伝え合って、お互いに送り合ってみてください。</p>
+
+<h3>③ そのほか</h3>
+<ul>
+  <li>アプリを閉じて、もう一度起動してみる（続きから始まります）</li>
+  <li>右上の歯車から、言語（日本語 / English）を切り替えてみる</li>
+</ul>
+
+<h2><span class="n">06</span>不具合やお気づきの点</h2>
+<p>不具合や「ここがわかりにくい」などのお気づきの点があれば、ぜひお知らせください。</p>
+<div class="card">
+  <p style="margin:0">メール: <a href="mailto:kozane.info@gmail.com">kozane.info@gmail.com</a><br>X: <a href="https://x.com/kozane_coin">@kozane_coin</a></p>
+</div>
+<p>次の内容を添えていただけると、原因を調べやすくなります。</p>
+<ul>
+  <li>アプリのバージョン（歯車の「設定」に表示されます）</li>
+  <li>何をしたときに、どうなったか</li>
+  <li>画面のスクリーンショット</li>
+  <li>ログファイル（「設定」→「ログ（不具合の報告用）」で開けます）</li>
+</ul>
+<div class="note"><p>ウォレットファイル（<code>.json</code>）とパスワードは、<b>絶対に送らないでください</b>。運営から求めることもありません。</p></div>
+
+<h2><span class="n">07</span>知っておいていただきたいこと</h2>
+<ul>
+  <li><b>テストネットのコインに価値はありません。</b>売買しないでください。メインネットにも引き継がれません。</li>
+  <li>テストネットは、予告なくリセットされることがあります。</li>
+  <li>新しい版が出ると、アプリの上部に案内が出ます。押すと <a href="https://kozane.org/#download">kozane.org</a> が開きます。</li>
+  <li>データは <code>~/Library/Application Support/KOZANE</code> に保存されます。アプリを消すときは、KOZANE フォルダとこのフォルダを削除してください（Finder で ⌘+Shift+G を押し、このパスを入れると開けます）。</li>
+  <li>メインネットは <b>2026年12月12日（土）18:00（日本時間）</b>に開始予定です。最新情報は X の <a href="https://x.com/kozane_coin">@kozane_coin</a> でお知らせします。</li>
+  <li>本プロジェクトへの参加（マイニング・保有・取引を含む）はすべて自己責任であり、当方はいかなる損失についても責任を負いません。</li>
+</ul>
+
+<footer>© The KOZANE developers · <a href="https://kozane.org">kozane.org</a></footer>
+</main>
+</body>
+</html>

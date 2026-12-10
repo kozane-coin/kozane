@@ -3,3 +3,5 @@ __pycache__/
 *.wallet.json
 .venv/
 .kozane*/
+dist/
+*:Zone.Identifier

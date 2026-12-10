@@ -9,9 +9,10 @@ import os
 import threading
 from pathlib import Path
 
-_LIB_PATH = os.environ.get(
-    "KOZANE_RANDOMX_LIB",
-    str(Path(__file__).resolve().parent.parent / ".venv" / "randomx" / "lib" / "librandomx.so"))
+_LIB_DIR = Path(__file__).resolve().parent.parent / ".venv" / "randomx" / "lib"
+_LIB_PATH = os.environ.get("KOZANE_RANDOMX_LIB") or next(
+    (str(p) for p in (_LIB_DIR / "librandomx.so", _LIB_DIR / "librandomx.dylib", _LIB_DIR / "randomx.dll") if p.exists()),
+    str(_LIB_DIR / "librandomx.so"))
 _lib = ct.CDLL(_LIB_PATH)
 _lib.randomx_get_flags.restype = ct.c_int
 _lib.randomx_alloc_cache.restype = ct.c_void_p

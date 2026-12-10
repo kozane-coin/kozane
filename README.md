@@ -11,9 +11,19 @@ English | [日本語](README.ja.md)
 
 The name comes from *kozane*, the small plates of Japanese armor. One plate is small, but hundreds of them laced together stop arrows.
 
+## Important notices
+
+- The KOZANE mainnet is scheduled to start on **Saturday, 12 December 2026, at 18:00 Japan Standard Time** (09:00 UTC). The schedule may change.
+- KOZANE requires all four kinds of signatures and is designed to raise security, but this is **no guarantee of its security in the future**.
+- The software is released under the MIT License.
+- There is no premine, no sale, no developer reward and no fundraising.
+- KOZANE is not legal tender, and **its value is not guaranteed**.
+- This repository and its documents are **not a solicitation to invest**.
+- For how KOZANE works and its risks, see the official website: **https://kozane.org**
+
 ## There is no official sale
 
-- No premine, no developer reward, no treasury, no sale.
+- No premine, no developer reward, no treasury, no sale, no fundraising.
 - The only ways to get coins are mining them or receiving them from someone who did.
 - Any offer to "sell KOZANE" or a "presale" has nothing to do with this project.
 
@@ -29,7 +39,7 @@ A KOZANE transaction is valid only if **all** four of these signatures are valid
 | ML-DSA-65 (FIPS 204) | lattices |
 | SLH-DSA-SHA2-192s (FIPS 205) | hash functions only |
 
-Stealing coins requires breaking all four.
+By design, stealing coins requires breaking all four.
 
 ## Caution
 
@@ -53,6 +63,10 @@ Bug reports, questions and anything else: **kozane.info@gmail.com**
 
 MIT ([LICENSE](LICENSE)).
 
+## Desktop app (Windows / Mac)
+
+For testnet participants there is a desktop app (wallet, mining and payments in one window). Download it from https://kozane.org. Its source is in [app/](app/).
+
 ## Running a node (Linux)
 
 Setup instructions are in [section 7 of SPEC.md](SPEC.md#7-usage) (Python 3.11+, building liboqs and RandomX).
@@ -63,4 +77,4 @@ python3 -m kozane balance --net test                   # balance
 python3 -m kozane send kz1... 1.5 --net test           # send coins
 ```
 
-The main network (`--net main`) has not started yet. The launch date will be announced in advance.
+The main network (`--net main`) has not started yet. It is scheduled to start on 12 December 2026, 18:00 JST; news is posted on X at [@kozane_coin](https://x.com/kozane_coin).

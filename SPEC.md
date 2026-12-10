@@ -2,7 +2,7 @@
 
 English | [日本語](SPEC.ja.md)
 
-Specification of a proof-of-work cryptocurrency that layers four independent signature schemes. It has not yet been reviewed by a third party.
+Specification of a proof-of-work cryptocurrency that layers four independent signature schemes.
 
 ## 1. Principles
 
@@ -45,7 +45,7 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 - The transaction ID is `H2` of the transaction without signatures. Replacing signatures does not change the ID.
 - The signed message is `H2("KOZANE-TX-v1" ‖ chain_id ‖ transaction without signatures)`, committing to the network and all inputs and outputs. `chain_id = H2("KOZANE-NET" ‖ genesis message)`, so a signature made on test cannot be replayed on main.
 - Transaction version must be 1. The RSA public key must be the canonical 422-byte SubjectPublicKeyInfo DER (rsaEncryption).
-- Smallest unit: 1 coin = 10^8.
+- Units: the coin is **KOZN**; the smallest unit is the **ito** (糸, the thread that laces kozane plates). 1 KOZN = 10^8 ito.
 
 ## 4. Blocks and consensus
 
@@ -76,11 +76,12 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 | Limits | Request bodies and responses up to 10 MB. 10 seconds without data and 30 seconds for a whole request, in both directions. 128 concurrent requests, 8 per IP. Outgoing relay uses 8 threads with a queue of 256 (overflow is dropped; peers catch up by sync). One peer gets at most 120 seconds of the sync loop per round. Mempool up to 32 MB. HTTP redirects are not followed |
 | Propagation | New blocks and transactions are POSTed to every known peer. Every few seconds a node checks peers' tips and fetches blocks it does not have |
 | Peer discovery | Peers given at startup and the peers they know. Peers that announce themselves with the `X-Kozane-Port` header are remembered too (up to 32). Peers learned from the network must be public IPv4 addresses, at most 2 per IP (regtest allows local addresses). At most 4 peers are learned from one answer, and a learned peer is dropped after 3 failed syncs in a row. Peers given at startup are never dropped |
-| Storage | Received blocks are appended to `blocks.dat` and re-read at startup. On reading, every rule including PoW is checked again except signatures (they were verified when the block first arrived, and anyone who can write this file can also replace the wallet and the program). A half-written last record is cut off. The data folder is 0700 and the wallet 0600 from creation |
-| Mempool | In addition to consensus rules, only accepts transactions paying at least 1 unit per byte (node policy). When building a block, a transaction that does not fit is skipped together with everything that spends it |
+| Storage | Received blocks are appended to `blocks.dat` and re-read at startup, one at a time. Memory holds only headers, small transaction summaries (ids, inputs, outputs) and each block's position in the file; full blocks are read from the file when needed. On reading, every rule including PoW is checked again except signatures (they were verified when the block first arrived, and anyone who can write this file can also replace the wallet and the program). A half-written last record is cut off. The data folder is 0700 and the wallet 0600 from creation |
+| Logs and status | Each node writes `node.log` in its data folder (rotated, 5 MB × 4). Trouble caused by other nodes is logged as a warning, anything unexpected as an error. `/info` also reports the tip's time, memory use and the warning and error counts, for monitoring |
+| Mempool | In addition to consensus rules, only accepts transactions paying at least 1 ito per byte (node policy). When building a block, a transaction that does not fit is skipped together with everything that spends it |
 | Wallet | One composite key per node (`node.wallet.json`). With a passphrase it is encrypted with scrypt (N=2^17, r=8, p=1) + AES-256-GCM; the KDF parameters and salt are bound to the ciphertext as AAD, and only the parameter sets this software has written (N=2^15 or 2^17, r=8, p=1) are accepted when reading. Required on main, optional on test/regtest with `--encrypt`. The passphrase comes from a prompt or the `KOZANE_PASSPHRASE` environment variable |
 
-## 5. Verified properties (48 tests)
+## 5. Verified properties (52 tests)
 
 - Breaking the signature of any one scheme makes the whole signature invalid.
 - An attacker holding the secret keys of 3 of the 4 schemes still cannot forge.
@@ -103,18 +104,17 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 
 ## 6. Not yet implemented / open issues
 
-Done: SLH-DSA, RandomX v2, P2P, mempool and storage (minimal), witness size reduction, minimum fee (1 unit per byte), wallet encryption.
+Done: SLH-DSA, RandomX v2, P2P, mempool and storage (minimal), witness size reduction, minimum fee (1 ito per byte), wallet encryption.
 
 1. **Future reimplementation.** KOZANE launches as Python. If usage grows, a reimplementation in another language will be considered; it must match this SPEC and the tests exactly.
 2. **Wallet.** Seed-based key derivation and multiple addresses. Currently one key per node.
 3. **Faster mining.** RandomX fast mode (2 GB dataset) is not used. Light mode runs in several processes instead.
-4. **Node scale.** All blocks are kept in memory. Every branch switch recomputes the UTXO set from genesis (signatures skipped).
+4. **Node scale.** Full blocks stay on disk, but the UTXO set and per-block summaries are kept in memory. Every branch switch recomputes the UTXO set from genesis (signatures skipped).
    Not enough for exchanges or large numbers of users.
 5. **Network robustness.** Basic limits exist (section 4-2) but there is no peer scoring or rotation, so eclipse attacks are only mitigated by the seed peers and the limits on learned peers.
 7. **Single point of failure for keys.** The four secret keys live in one wallet file and one process. Layering protects against a broken *algorithm*, not against theft of the wallet file or a compromised machine.
 8. **Adding or retiring a scheme.** Composite keys start with a version byte. A future scheme is added as a new version (e.g. version 2 = the four current schemes plus a new one) through a **hard fork**: current nodes reject unknown key versions, so every node must upgrade before an announced activation height. After that, nodes accept both versions, users move their coins to version-2 addresses, and a later release can stop accepting spends from version 1.
-9. **Memory exhaustion by miners.** Because of item 4, a miner can fill blocks to grow every node's memory. The cost is real mining work in proportion to the attacker's hashrate. Planned fix: disk-based block and UTXO storage (node change, no consensus change).
-6. **Third-party review.** This code has not been reviewed by anyone else.
+9. **Memory exhaustion by miners.** Because of item 4, a miner can fill blocks to grow every node's memory. The cost is real mining work in proportion to the attacker's hashrate. Mitigated: block bodies (keys and signatures, most of the size) now stay on disk. Remaining: the UTXO set is in memory (node change, no consensus change).
 
 ## 7. Usage
 
