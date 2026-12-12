@@ -78,3 +78,87 @@ python3 -m kozane send kz1... 1.5 --net test           # send coins
 ```
 
 The main network (`--net main`) has not started yet. It is scheduled to start on 12 December 2026, 18:00 JST; news is posted on X at [@kozane_coin](https://x.com/kozane_coin).
+
+<!-- notes:start -->
+## Acknowledgements
+
+The acknowledgements were written in Japanese; the original text comes first.
+
+- 仮想通貨「KOZANE」のアルゴリズムにおける暗号とその関連仕様について、数学者のM氏にレビューいただきました。この場を借りて御礼申し上げます。
+- 本プロジェクトにおける法令面の整理にあたり、トップコート国際法律事務所 弁護士 勝部泰之先生にご相談させていただきました。この場を借りて御礼申し上げます。
+- 公開テストおよびレビューを通じて、不具合のご報告や改善のご提案を数多くいただきました。ご参加いただいた全ての方々に、この場を借りて御礼申し上げます。
+
+Reference translation:
+
+- The cryptography in the algorithm of the cryptocurrency KOZANE, and the specifications related to it, were reviewed by Mr. M, a mathematician. We would like to take this opportunity to express our gratitude.
+- In sorting out the legal aspects of this project, we consulted 勝部泰之, attorney at law, of トップコート国際法律事務所. We would like to take this opportunity to express our gratitude.
+- Through the public test and the reviews we received many bug reports and suggestions for improvement. We would like to take this opportunity to thank everyone who took part.
+
+## Results of the testnet
+
+Before the mainnet launch we ran a public testnet from 7 to 12 December 2026.
+
+| Item | Result |
+|---|---|
+| Period | 7 to 12 December 2026 |
+| Blocks | more than 2,500 |
+| Average block interval | about 163 seconds (the target is 120) |
+| Nodes run by the project | 3 (Japan, Singapore, United States) |
+| Apps distributed | Windows and Mac (updated from 0.1.0 to 0.3.2) |
+| Automated tests | all 62 pass (as of 1.0.0) |
+
+During that period we confirmed the following on the live network.
+
+- Payments carrying four signatures are created, verified and confirmed
+- Mining, and the difficulty adjustment at every block
+- When several miners find a block at the same time, all nodes settle on the same chain
+- A release with a checkpoint built in is accepted by every node without trouble
+- The update notice in the app, and continued operation across new versions
+- A rehearsal of the mainnet launch (nothing is mined before the start time; mining begins at the start time)
+
+One reason the average block interval is longer than the target: for testing we ran a node that kept switching its mining on and off.
+
+## Issues raised and what we did
+
+The main problems found in the test and the reviews, and how each was handled.
+
+| Issue | What we did |
+|---|---|
+| A node that stopped answering stayed in the list of peers | It is removed, and not learned again for a while |
+| All blocks were kept in memory, which would run out eventually | Block bodies are now kept on disk |
+| A node started before the launch time stopped with an error | It now starts and waits |
+| The timestamp rules would have accepted blocks from 10 minutes before the launch | Blocks from before the launch time are not accepted |
+| If the software is handed out early, blocks can be prepared before the launch | The software is released exactly at the launch time. The genesis block embeds the hash of a Bitcoin block from just before the launch |
+| While catching up on blocks, the app wrongly said it could not connect | The condition for that notice was corrected |
+| On a Mac, imported and backed-up wallet files could be read by other users of the same computer | They are saved as readable by the owner only, from the moment they are created |
+| On the mainnet an unencrypted wallet file could be imported | The mainnet refuses such a file |
+| A payment larger than the balance could be taken through the form | It is refused on entry and again before signing |
+| The app sometimes did not start from a downloaded zip (Windows) | This is cleared automatically at start-up |
+
+## Known limitations
+
+**1. A 51% attack cannot be prevented.**
+KOZANE is a proof-of-work currency. Whoever holds more than half of the network's computing power can undo confirmed payments (double spending). A currency that has only just started has little computing power in total and is exposed to this attack. The only defence is the checkpoint: each release fixes known blocks. For large payments, wait for enough confirmations.
+
+**2. The four signatures prevent the forging of signatures, and nothing else.**
+As long as even one of the four signature schemes remains unbroken, nobody can forge your signature. But a taken-over computer, a stolen wallet file, a lost password or a wrong recipient cannot be prevented. The four private keys live in one wallet file. If you lose both the wallet file and the password, nobody can recover your coins.
+
+**3. The cryptography itself rests on assumptions.**
+If all four schemes are broken, or if both underlying hash functions (SHA-2 and SHA-3) are broken, it is no longer safe. Bugs in the cryptographic libraries we use would affect it too. Adding a new signature scheme requires every node to update (a hard fork).
+
+**4. The software is new and built for small scale.**
+There is a single implementation, in Python, with no long record of operation. It is not suited to heavy use such as an exchange. Communication between nodes is simple and not encrypted. New nodes join the network through the project's initial nodes.
+
+**5. Payments are large and take time to settle.**
+A signature is about 22 KB per input. Blocks come about every two minutes. Mined coins cannot be spent until 100 blocks later (about 3 hours 20 minutes).
+
+**6. There is no anonymity.**
+Every payment and every address balance is visible to anyone.
+
+## A note on safety
+
+KOZANE layers four signatures built on different mathematics to prepare for advances in cryptanalysis, by AI or otherwise. We did our best in building it.
+
+However, **it does not promise absolute safety.** As the known limitations above say, there may be attacks it cannot prevent and bugs not yet found. Expert review and the testnet reduce problems; they do not guarantee safety.
+
+Use of KOZANE (mining, holding and transacting included) is entirely at your own judgement and risk.
