@@ -270,6 +270,7 @@ class Node:
         self.announce = announce
         self.hashes = 0                              # hashes tried by our miner (for the hashrate display)
         self.last_hash = ""                          # the latest one (shown by the desktop app)
+        self.before_launch = False                   # mining is on but the network has not started yet
         self.dir = Path(datadir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.chain = Chain(self.params, store=FileBlocks(self.dir / "blocks.dat"))
@@ -459,6 +460,9 @@ class Node:
                 with self._peer_lock:
                     self.peers.discard(peer)
             return
+        with self._peer_lock:                      # it answered: reachable from now, not only after a long catch-up
+            if peer in self.peers:
+                self._good.add(peer)
         learned = [p for p in info["peers"] if isinstance(p, str)]
         for p in random.sample(learned, min(len(learned), PEERS_PER_RESPONSE)):
             self.add_peer(p)
@@ -543,16 +547,27 @@ class Node:
                 size += n
         return txs
 
-    def _template(self, address: bytes, last: int):
+    def _template(self, address: bytes, last: int = 0):
         """Call with the lock held. Block template from the mempool. Should the selection ever be
-        invalid, drop only the invalid transactions and mine an empty block this round."""
-        when = max(int(time.time()), last + 1)
+        invalid, drop only the invalid transactions and mine an empty block this round.
+        The time is now, but never at or below the median of the last 11 blocks (the consensus minimum).
+        So right after a genesis set in the future, honest miners use the earliest valid time too."""
+        past = sorted(h.time for h in self.chain._ancestors(self.chain.tip, 11))
+        when = max(int(time.time()), last + 1, past[len(past) // 2] + 1)
         try:
             return block_template(self.chain, address, self._select_txs(), when=when)
         except ValidationError:
             log.exception("invalid transaction selection; mining an empty block")
             self._refresh_mempool()
             return block_template(self.chain, address, [], when=when)
+
+    def _too_early(self, header) -> bool:
+        """Before launch the earliest valid block time is still too far ahead: wait instead of hashing."""
+        self.before_launch = header.time > time.time() + self.params.max_future_drift
+        if not self.before_launch:
+            return False
+        time.sleep(1)
+        return True
 
     def _mined(self, block: Block) -> None:
         """Submit our own block. If it is somehow invalid, keep mining."""
@@ -571,6 +586,8 @@ class Node:
                 tip = self.chain.tip
                 last = self.chain.meta[tip].header.time
                 header, all_txs, key = self._template(address, last)
+            if self._too_early(header):
+                continue
             header = replace(header, nonce=random.getrandbits(48))
             for _ in range(50):                 # check now and then whether the tip changed
                 self.hashes += 1
@@ -682,6 +699,8 @@ class Node:
                     tip = self.chain.tip
                     last = self.chain.meta[tip].header.time
                     header, all_txs, key = self._template(address, last)
+                if self._too_early(header):
+                    continue
                 prefix = header.serialize()[:-8]
                 base = random.getrandbits(48)
                 jobs = [(prefix, header.target, key, base + i * 60, 60) for i in range(n)]   # about one second of work each

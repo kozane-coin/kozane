@@ -16,7 +16,7 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "1.0.0"
 LAUNCH_UTC = "2026-12-12T09:00:00Z"            # mainnet start (18:00 JST)
 X_URL = "https://x.com/kozane_coin"
 SITE_URL = "https://kozane.org/#download"
@@ -80,7 +80,7 @@ class Api:
 
     def __init__(self):
         self._s = load_settings()
-        self._s.setdefault("net", "test")
+        self._s.setdefault("net", "main" if self._mainnet_open() else "test")   # a fresh install opens on the mainnet once it exists
         self._s.setdefault("agreed", {})
         self._node = None
         self._window = None
@@ -199,6 +199,7 @@ class Api:
             self._node = Node(self._net, self._dir(), DEFAULT_PORT[self._net] if server else 0, SEEDS[self._net],
                              host="0.0.0.0" if server else "127.0.0.1", passphrase=passphrase, announce=server)
             self._started = time.time()
+            self._catchup = {"done": False, "seen": False, "hist": []}
         except WalletError:
             return {"error": "password"}
         except OSError:
@@ -206,6 +207,19 @@ class Api:
         self._node.start()
         self._hr = (time.time(), 0)
         return {"address": self._node.info()["address"]}
+
+    def _catching_up(self, height: int, now: float) -> bool:
+        """A guess: right after the start, blocks pouring in much faster than one per 2 minutes mean we are still
+        fetching the chain. Once that first rush is over it never says so again (later bursts may be real mining)."""
+        c = self._catchup
+        if c["done"]:
+            return False
+        c["hist"] = [(t, h) for t, h in c["hist"] if now - t <= 20] + [(now, height)]
+        rush = height - c["hist"][0][1] >= 3                  # 3 or more blocks within 20 seconds
+        c["seen"] = c["seen"] or rush
+        if not rush and (c["seen"] or now - self._started > 30):   # the rush ended, or there never was one
+            c["done"] = True
+        return rush
 
     def import_wallet(self) -> dict:
         import webview
@@ -215,23 +229,30 @@ class Api:
             return {"cancel": True}
         src = Path(files[0])
         try:
-            json.loads(src.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            text = src.read_text(encoding="utf-8")
+            encrypted = bool(json.loads(text).get("encrypted"))
+        except (OSError, ValueError, AttributeError):
             return {"error": "file"}
         if self._wallet().exists():
             return {"error": "exists"}
+        if self._net == "main" and not encrypted:     # mainnet keys are never written unencrypted
+            return {"error": "plain"}
         self._dir().mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, self._wallet())
-        return {"encrypted": wallet.is_encrypted(self._wallet())}
+        wallet.write_private(self._wallet(), text)    # owner-only from the moment the file exists
+        return {"encrypted": encrypted}
 
     def backup(self) -> dict:
         import webview
+        from kozane import wallet
         name = f"kozane-{self._net}-wallet-{time.strftime('%Y%m%d')}.json"
         dest = self._window.create_file_dialog(webview.SAVE_DIALOG, save_filename=name)
         if not dest:
             return {"cancel": True}
         dest = dest if isinstance(dest, str) else dest[0]
-        shutil.copyfile(self._wallet(), dest)
+        try:                                          # owner-only, and an existing backup survives a failed write
+            wallet.write_private(Path(dest), self._wallet().read_text(encoding="utf-8"))
+        except OSError:
+            return {"error": "save"}
         return {"ok": True}
 
     # ----- running node -----
@@ -265,6 +286,8 @@ class Api:
             "found": sum(1 for e in self._hist if e["kind"] == "mined"),
             "history": self._hist[:100], "blocks": n.recent_blocks(40), "latest": self._latest,
             "app_version": APP_VERSION, "last_hash": n.last_hash if n.mining else "",
+            "before_launch": n.mining and n.before_launch,
+            "syncing": self._catching_up(info["height"], now),
             # nobody reachable for a while: on testnet the servers are down or the test period is over
             "unreachable": connected == 0 and now - getattr(self, "_started", now) > UNREACHABLE_AFTER,
         }

@@ -70,7 +70,7 @@ $("#create").onclick = async () => {
   $("#bkAddr").textContent = r.address;
   setTimeout(() => go("s-backup"), 300);
 };
-$("#backupBtn").onclick = $("#backup2").onclick = async () => { const r = await B.backup(); if (r.ok) toast(t("saved")); };
+$("#backupBtn").onclick = $("#backup2").onclick = async () => { const r = await B.backup(); if (r.ok) toast(t("saved")); else if (r.error) toast(t("e." + r.error)); };
 $("#toHome").onclick = () => { go("s-home"); poll(); };
 async function startNode(fn) {
   go("s-loading");
@@ -130,7 +130,8 @@ function render(s, langOnly = false) {
     if (lastFound !== null && s.found > lastFound) toast(t("m.found", fmt(5000000000, 0)));
     lastFound = s.found;
   }
-  if (!s.mining) $("#hashfeed").textContent = t("m.feed");
+  if (!s.mining) $("#hashfeed").textContent = t(s.syncing ? "m.syncing" : "m.feed");
+  else if (s.before_launch) $("#hashfeed").textContent = t("m.prelaunch");
   history(s);
 }
 function history(s) {
@@ -200,7 +201,10 @@ function renderMineButton() {
   $("#cores").disabled = MINING;
 }
 $("#cores").oninput = coresText;
+/* the CPU slider is locked while mining: say so when the pointer comes to it */
+$(".cores").onmouseenter = $(".cores").onclick = () => { if (MINING) toast(t("m.locked")); };
 $("#power").onclick = async () => {
+  if (!MINING && ST && ST.syncing) return toast(t("m.syncing"));
   const on = !MINING, cores = +$("#cores").value;
   const r = await B.set_mining(on, cores);
   if (r.error === "busy") return toast(t("m.busy"));

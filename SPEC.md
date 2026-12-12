@@ -54,7 +54,7 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 | Target block interval | 120 seconds |
 | Difficulty adjustment | Every block. Average target of the last 30 blocks × actual time ÷ expected time (clamped to 4× and 1/4) |
 | Reward | 50 coins, halving every 1,050,000 blocks (about 4 years). About 105 million coins in total |
-| Genesis | Reward 0, no outputs. Embeds a news headline from the launch day |
+| Genesis | Reward 0, no outputs. Main embeds the height and hash of a Bitcoin block from just before the launch (proof that nobody could have built it earlier) |
 | Coinbase maturity | Spendable after 100 blocks |
 | Block size limit | 8 MB |
 | Block version | Must be 1. Block size counts every serialized byte |
@@ -69,8 +69,8 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 
 | Item | Details |
 |---|---|
-| Networks | `main` (production, not started), `test` (public testing), `regtest` (local testing, trivial difficulty) |
-| Genesis | No outputs, fixed time, nonce found in advance and stored in the settings. Everyone builds the same block. Its ID is pinned in the settings and any other genesis is rejected (main: pinned at launch) |
+| Networks | `main` (production; started 2026-12-12 09:00 UTC = 18:00 JST), `test` (public testing), `regtest` (local testing, trivial difficulty) |
+| Genesis | No outputs, fixed time, nonce found in advance and stored in the settings. Everyone builds the same block. Its ID is pinned in the settings and any other genesis is rejected (main is pinned too). Main sets the genesis time to the announced start plus the 10-minute future limit: since a block must be newer than its parent's median time and at most 10 minutes ahead of the clock, nobody can mine before the start. The pinned genesis itself is exempt from the future limit, so nodes can be started before the launch |
 | Default ports | main 9333 / test 19333 / regtest 29333 |
 | Transport | HTTP. `GET /info` `GET /ids?from=HEIGHT` `GET /block/ID` `GET /balance/ADDRESS` `POST /block` `POST /tx` `POST /send` (from 127.0.0.1 only, with the `X-Kozane-Token` header matching `rpc.token` in the data folder, written at each start; a web page in a local browser cannot read it) |
 | Limits | Request bodies and responses up to 10 MB. 10 seconds without data and 30 seconds for a whole request, in both directions. 128 concurrent requests, 8 per IP. Outgoing relay uses 8 threads with a queue of 256 (overflow is dropped; peers catch up by sync). One peer gets at most 120 seconds of the sync loop per round. Mempool up to 32 MB. HTTP redirects are not followed |

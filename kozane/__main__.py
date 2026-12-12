@@ -22,7 +22,7 @@ from .chain import COIN
 
 DEFAULT_PORT = {"main": 9333, "test": 19333, "regtest": 29333}
 # Peers used when --peer is omitted (always-on seed nodes). Fill in before launch.
-SEEDS = {"main": [], "test": ["54.68.89.32:19333", "15.168.199.186:19333", "47.131.77.66:19333"], "regtest": []}
+SEEDS = {"main": ['54.68.89.32:9333', '15.168.199.186:9333', '47.131.77.66:9333'], "test": ["54.68.89.32:19333", "15.168.199.186:19333", "47.131.77.66:19333"], "regtest": []}
 
 
 def _call(rpc: str, path: str, body: dict | None = None, token: str | None = None):
@@ -143,7 +143,7 @@ def _genesis(net: str, procs: int) -> None:
     with multiprocessing.get_context("spawn").Pool(procs) as pool:
         while True:
             jobs = [(prefix, header.target, key, start + i * 100, 100) for i in range(procs)]
-            hits = [n for n in pool.starmap(_search, jobs) if n is not None]
+            hits = [n for n, _ in pool.starmap(_search, jobs) if n is not None]
             if hits:
                 print(f"genesis_nonce={min(hits)}  (put it in NETWORKS[{net!r}] in kozane/chain.py)")
                 return

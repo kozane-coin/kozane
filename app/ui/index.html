@@ -159,6 +159,7 @@ body.testnet #app { height: calc(100% - 28px); }
 .stat .v small { font-size: 12px; color: var(--dim); margin-left: 4px; font-weight: 500; }
 .cores { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 13px; color: var(--dim); }
 .cores input { flex: 1; accent-color: var(--primary); }
+.cores input:disabled { pointer-events: none; }   /* so the row itself gets the pointer and can explain */
 .spark { height: 36px; width: 100%; margin-top: 10px; }
 
 /* network */

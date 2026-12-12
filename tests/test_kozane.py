@@ -297,3 +297,28 @@ def test_reorg_to_heavier_branch(keys):
     side2 = mine(chain, b, when=t + 40, parent=side1.header.id)
     assert chain.add_block(side2)                         # more work: switch
     assert chain.balance(a) == 100 * COIN and chain.balance(b) == 100 * COIN
+
+
+def test_launch_timing_genesis_ahead_of_the_clock():
+    """Launch: genesis_time = start + max_future_drift. Nodes may start before the launch (the pinned
+    genesis may lie ahead), but no block, not even one with a doctored time, is valid before the start."""
+    start = T0 + 100_000
+    drift = P.max_future_drift
+    gp = replace(P, genesis_time=start + drift, genesis_message=b"launch test")
+    clock = {"now": start - 5 * 3600}                     # five hours before the launch
+    g = mine(Chain(gp, now=lambda: clock["now"] + 10**9), None, when=gp.genesis_time, parent=None)
+    pinned = replace(gp, genesis_id=g.header.id)
+
+    with pytest.raises(ValidationError, match="future"):   # an unpinned genesis gets no exemption
+        Chain(gp, now=lambda: clock["now"]).add_block(g)
+    chain = Chain(pinned, now=lambda: clock["now"])
+    assert chain.add_block(g)                              # pinned: accepted hours before the launch
+
+    early = mine(chain, b"\x01" * 64, when=gp.genesis_time + 1)   # the earliest valid time
+    clock["now"] = start - 1                               # one second before the start: still refused
+    with pytest.raises(ValidationError, match="future"):
+        chain.add_block(early)
+    with pytest.raises(ValidationError, match="too old"):  # and it cannot claim an earlier time either
+        chain.add_block(mine(chain, b"\x01" * 64, when=gp.genesis_time))
+    clock["now"] = start + 1                               # from the start on it is valid
+    assert chain.add_block(early)

@@ -53,7 +53,9 @@ class Params:
 
 NETWORKS = {
     # Mainnet. genesis_message and genesis_time are set on launch day.
-    "main": Params(),
+    "main": Params(genesis_message=b'KOZANE mainnet 2026-12-12 | Bitcoin block 979785 00000000000000000001ef81fd54b3db211d36cc11615bb4ad9254757b47e6c9', genesis_time=1797066600, genesis_nonce=213,
+                   genesis_id=bytes.fromhex("d9634605e98e687c3399943ac7ea6551ef35e75664f9ca0ef1fc27324979a3ec"
+                                            "09d4a60892de182ef64bdc61abcd90cbbcc17927d5fce4f7fc243cab6d75ac2d")),
     "test": Params(genesis_message=b"KOZANE testnet 2026-12", genesis_time=1_796_083_200, genesis_nonce=9955,
                    genesis_id=bytes.fromhex("3406e8f5c712751ec28feceeff7425474c1ba63311d7b59a83b2eb28b5e2e44f"
                                             "0b6ae0cacbb121786a3e2852bcf4a15217f3e001978dd01b59889552c148ef96"),
@@ -389,7 +391,10 @@ class Chain:
             past = sorted(x.time for x in self._ancestors(parent, 11))
             if h.time <= past[len(past) // 2]:
                 raise ValidationError("timestamp too old")
-        if h.time > self.now() + p.max_future_drift:
+        # The pinned genesis (checked against genesis_id above) is fixed in the code, so its time may lie ahead:
+        # nodes can be installed and started before the launch. Every other block must not be too far ahead.
+        pinned_genesis = parent is None and bool(p.genesis_id)
+        if h.time > self.now() + p.max_future_drift and not pinned_genesis:
             raise ValidationError("timestamp too far in the future")
         if block.size() > p.max_block_bytes:
             raise ValidationError("bad merkle root or block size")

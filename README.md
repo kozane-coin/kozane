@@ -13,7 +13,7 @@ The name comes from *kozane*, the small plates of Japanese armor. One plate is s
 
 ## Important notices
 
-- The KOZANE mainnet is scheduled to start on **Saturday, 12 December 2026, at 18:00 Japan Standard Time** (09:00 UTC). The schedule may change.
+- The KOZANE mainnet started on **Saturday, 12 December 2026, at 18:00 Japan Standard Time** (09:00 UTC).
 - KOZANE requires all four kinds of signatures and is designed to raise security, but this is **no guarantee of its security in the future**.
 - The software is released under the MIT License.
 - There is no premine, no sale, no developer reward and no fundraising.
@@ -77,7 +77,7 @@ python3 -m kozane balance --net test                   # balance
 python3 -m kozane send kz1... 1.5 --net test           # send coins
 ```
 
-The main network (`--net main`) has not started yet. It is scheduled to start on 12 December 2026, 18:00 JST; news is posted on X at [@kozane_coin](https://x.com/kozane_coin).
+The main network (`--net main`) started on 12 December 2026, 18:00 JST; news is posted on X at [@kozane_coin](https://x.com/kozane_coin).
 
 <!-- notes:start -->
 ## Acknowledgements
@@ -134,6 +134,8 @@ The main problems found in the test and the reviews, and how each was handled.
 | On the mainnet an unencrypted wallet file could be imported | The mainnet refuses such a file |
 | A payment larger than the balance could be taken through the form | It is refused on entry and again before signing |
 | The app sometimes did not start from a downloaded zip (Windows) | This is cleared automatically at start-up |
+| It was not clear from the screen that the number of CPUs cannot be changed while mining | Pointing at the CPU slider while mining now says so |
+| Right after start-up, mining could be started before the blocks had been fetched | Mining does not start while blocks are being fetched; the app asks to wait until it has caught up |
 
 ## Known limitations
 

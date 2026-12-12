@@ -79,3 +79,100 @@ def test_app_says_when_no_server_answers(tmp_path, monkeypatch):
         assert api.state()["peers"] == 0
     finally:
         api.shutdown()
+
+
+def test_peer_counts_as_reached_during_a_long_catch_up(tmp_path, monkeypatch):
+    """A peer that answered is reachable while its blocks are still being fetched (the app must not say "cannot connect")."""
+    import threading
+    from kozane import node as node_mod
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start(mining=True)
+    assert wait(lambda: a.chain.height >= 2)
+    a.set_mining(False)
+    peer, hold, real = f"127.0.0.1:{a.port}", threading.Event(), node_mod._get
+
+    def slow(p, path, *args):
+        if path.startswith("/block/"):
+            hold.wait(20)                          # the catch-up hangs on the first block
+        return real(p, path, *args)
+    monkeypatch.setattr(node_mod, "_get", slow)
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1", peers=[peer]).start()
+    try:
+        assert wait(lambda: peer in b._good)       # reached, although no block has arrived yet
+        assert b.chain.height < a.chain.height
+        hold.set()
+        assert wait(lambda: b.chain.height >= 2)
+    finally:
+        hold.set()
+        for n in (a, b):
+            n.stop()
+
+
+def test_import_and_backup_are_owner_only_and_mainnet_refuses_plain_keys(tmp_path, monkeypatch):
+    """Wallet files written by the app are 0600 from the start; an unencrypted key file is not taken in on the mainnet."""
+    import os
+    import stat
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+    import kozane_app
+    from kozane import composite, wallet
+    monkeypatch.setattr(kozane_app, "HOME", tmp_path / "home")
+    monkeypatch.setattr(kozane_app.Api, "_check_latest", lambda self: None)
+    import types
+    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(OPEN_DIALOG=1, SAVE_DIALOG=2))   # no screen here
+    mode = lambda p: stat.S_IMODE(os.stat(p).st_mode)
+    key = composite.CompositePrivateKey.generate()
+    plain, enc, backup = tmp_path / "plain.json", tmp_path / "enc.json", tmp_path / "backup.json"
+    wallet.save(plain, key, None)
+    wallet.save(enc, key, "long enough")
+    os.chmod(plain, 0o644)
+    backup.write_text("old backup")
+    os.chmod(backup, 0o644)
+
+    class Window:
+        pick = None
+        def create_file_dialog(self, *a, **k):
+            return [str(self.pick)]
+    api = kozane_app.Api()
+    api._window = Window()
+
+    api._s["net"] = "main"
+    Window.pick = plain
+    assert api.import_wallet() == {"error": "plain"}
+    assert not api._wallet().exists()                          # nothing was written
+    Window.pick = enc
+    assert api.import_wallet() == {"encrypted": True}
+    assert mode(api._wallet()) == 0o600
+    assert wallet.load(api._wallet(), "long enough").address == key.address
+    assert api.import_wallet() == {"error": "exists"}          # the managed wallet is never overwritten
+
+    api._s["net"] = "test"
+    Window.pick = plain
+    assert api.import_wallet() == {"encrypted": False}
+    assert mode(api._wallet()) == 0o600                        # although the source was 0644
+    Window.pick = backup
+    assert api.backup() == {"ok": True}
+    assert mode(backup) == 0o600                               # also when it replaces an old 0644 backup
+    assert wallet.load(backup, None).address == key.address
+    Window.pick = tmp_path / "no-such-folder" / "b.json"
+    assert api.backup() == {"error": "save"}
+
+
+def test_catching_up_guess_only_in_the_first_rush():
+    """Blocks pouring in right after the start mean "still fetching"; once that is over, a later burst does not."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+    import kozane_app
+    api = kozane_app.Api.__new__(kozane_app.Api)
+    api._started, api._catchup = 1000.0, {"done": False, "seen": False, "hist": []}
+    assert api._catching_up(0, 1001) is False                      # nothing yet
+    assert api._catching_up(40, 1003) is True                      # blocks pour in
+    assert api._catching_up(300, 1015) is True
+    assert api._catching_up(303, 1020) is True                     # still coming
+    assert api._catching_up(303, 1041) is False                    # 20 quiet seconds: over
+    assert api._catching_up(350, 1042) is False                    # a later burst is not taken for it
+    quiet = kozane_app.Api.__new__(kozane_app.Api)
+    quiet._started, quiet._catchup = 1000.0, {"done": False, "seen": False, "hist": []}
+    assert quiet._catching_up(7, 1005) is False and quiet._catching_up(7, 1031) is False   # already up to date
+    assert quiet._catching_up(30, 1033) is False                   # and it stays off

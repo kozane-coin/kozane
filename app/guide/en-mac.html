@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KOZANE app: testnet guide (Mac)</title>
+<title>KOZANE app: getting started (Mac)</title>
 <style>
 :root { --bg:#f6f7f9; --line:#e4e7ec; --text:#101828; --dim:#475467; --faint:#98a2b3; --brand:#e5931a; --brand-soft:#fdf3e3; --test:#f79009; --good:#027a48; --good-soft:#ecfdf3; --warn-soft:#fffaeb; --mono:ui-monospace,"Cascadia Mono",Consolas,monospace; }
 * { box-sizing: border-box; }
@@ -37,9 +37,9 @@ footer { margin-top: 56px; font-size: 13px; color: var(--faint); }
 </head>
 <body>
 <main>
-<header><b>KOZANE</b><span class="tag">TESTNET</span></header>
-<h1>KOZANE app<br>Guide to joining the testnet (Mac)</h1>
-<p class="lead">To make it easier for everyone to take part in testing, we made a Mac app you can use from a window.<br>No technical setup is needed: download it, open it, and you can try mining and payments.</p>
+<header><b>KOZANE</b><span class="tag">MAINNET</span></header>
+<h1>KOZANE app<br>Getting started (Mac)</h1>
+<p class="lead">To make it easy for everyone to take part, we made a Mac app you can use from a window.<br>No technical setup is needed: download it, open it, and you can mine and make payments.</p>
 
 <h2><span class="n">01</span>What you need</h2>
 <ul>
@@ -82,10 +82,10 @@ footer { margin-top: 56px; font-size: 13px; color: var(--faint); }
 
 <h2><span class="n">03</span>First-time setup (about a minute)</h2>
 <ol>
-  <li><b>Accept the notes</b>: confirm that testnet coins have no value, tick the boxes and continue.</li>
+  <li><b>Accept the notes</b>: confirm that there is no official sale, that coins cannot be recovered if you lose your password, and the other points, then tick the boxes and continue.</li>
   <li><b>Choose how to connect</b>: <b>Home connection (recommended)</b> is right for most people. Your IP address is not shared with other participants and no incoming connections are accepted.</li>
-  <li><b>Create a wallet</b>: choose "Create a new one" and set a password (on the testnet you may leave it empty). The four kinds of keys are created one by one.</li>
-  <li><b>Backup</b>: "Save a backup…" saves the wallet file somewhere else. You may skip this on the testnet.</li>
+  <li><b>Create a wallet</b>: choose "Create a new one" and set a <b>password of at least 8 characters</b>. Nobody can restore a forgotten password. The four kinds of keys are created one by one.</li>
+  <li><b>Backup</b>: "Save a backup…" saves the wallet file somewhere else (a USB stick, for example). <b>Always do this.</b> If you lose both the wallet file and the password, your coins are gone.</li>
 </ol>
 
 <h2><span class="n">04</span>The main screen</h2>
@@ -98,7 +98,7 @@ footer { margin-top: 56px; font-size: 13px; color: var(--faint); }
   <tr><th>History</th><td>Your mining rewards, received and sent payments. They become "Confirmed" as blocks build on them.</td></tr>
 </table>
 
-<h2><span class="n">05</span>What we would like you to try</h2>
+<h2><span class="n">05</span>How to use it</h2>
 <h3>1. Mining</h3>
 <ol>
   <li>Press <b>Start mining</b> at the top right.</li>
@@ -108,17 +108,13 @@ footer { margin-top: 56px; font-size: 13px; color: var(--faint); }
 <p>Mining uses a lot of CPU and electricity. On a MacBook, watch the temperature and use fewer CPUs.</p>
 
 <h3>2. Sending</h3>
-<p>Once you have a spendable balance, try a payment. If you have no one to send to, use the address of our test node.</p>
-<div class="card">
-  <p style="margin:0 0 4px"><b>Test address (our testnet node)</b></p>
-  <span class="addr">kz169e885e927a5882387cc88b9cd1f684880164fe04f804979c99516642a30d42a729f9d76580bce0ac9f6b3e561831e2d2a1e4cbd1c524eab16fa6beb3e67b92658558819</span>
-</div>
+<p>Once you have a spendable balance, you can pay. <b>Payments cannot be undone.</b> Check the address carefully.</p>
 <ol>
-  <li>Press <b>Send</b> and paste the address above.</li>
+  <li>Press <b>Send</b> and paste the recipient's address.</li>
   <li>Enter an amount (for example <code>1</code>), press <b>Review</b>, check it, then press <b>Sign and send</b>.</li>
   <li>The four signatures are added one by one and the payment is sent. Once it is in a block, its status in History starts counting confirmations.</li>
 </ol>
-<p>If friends are testing too, exchange the addresses or QR codes shown under <b>Receive</b> and send to each other.</p>
+<p>To receive, give the sender the address or QR code shown under <b>Receive</b>.</p>
 
 <h3>3. Also</h3>
 <ul>
@@ -142,11 +138,12 @@ footer { margin-top: 56px; font-size: 13px; color: var(--faint); }
 
 <h2><span class="n">07</span>Good to know</h2>
 <ul>
-  <li><b>Testnet coins have no value.</b> Do not buy or sell them. They do not carry over to the mainnet.</li>
-  <li>The testnet may be reset without notice.</li>
+  <li><b>There is no official sale or presale.</b> The only ways to get KOZN are mining and receiving it from someone. Any offer to sell in the name of the project is a scam.</li>
+  <li>KOZN is not legal tender and its value is not guaranteed. This is not an invitation to invest.</li>
+  <li>The switch at the top also opens the testnet, but testnet coins have no value and the test servers may stop without notice.</li>
   <li>When a new version is out, a notice appears at the top of the app. Click it to open <a href="https://kozane.org/#download">kozane.org</a>.</li>
   <li>Data is stored in <code>~/Library/Application Support/KOZANE</code>. To remove the app, delete the KOZANE folder and that folder (in Finder, press ⌘+Shift+G and enter the path to open it).</li>
-  <li>The mainnet is planned to start on <b>Saturday 12 December 2026, 09:00 UTC (18:00 JST)</b>. News is posted on X at <a href="https://x.com/kozane_coin">@kozane_coin</a>.</li>
+  <li>The mainnet started on <b>Saturday 12 December 2026, 09:00 UTC (18:00 JST)</b>. News is posted on X at <a href="https://x.com/kozane_coin">@kozane_coin</a>.</li>
   <li>Taking part in this project, including mining, holding or trading, is entirely at your own risk. We accept no liability for any loss.</li>
 </ul>
 
