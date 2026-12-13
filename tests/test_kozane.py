@@ -198,6 +198,16 @@ def test_checkpoint_mismatch_rejected(keys):
     assert chain.add_block(real.blocks[h1])
 
 
+def test_mainnet_ships_a_checkpoint():
+    """A release must not silently lose the mainnet checkpoints."""
+    from kozane.chain import NETWORKS
+    cps = NETWORKS["main"].checkpoints
+    assert cps, "mainnet has no checkpoint"
+    assert cps == tuple(sorted(cps)), "checkpoints must be in order of height"
+    for height, block_id in cps:
+        assert height > 0 and len(block_id) == 64
+
+
 def test_immature_coinbase_rejected(keys):
     miner = fresh(keys[0])
     chain = new_chain(1, miner.address)

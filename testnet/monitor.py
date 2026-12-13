@@ -24,13 +24,17 @@ def fetch(node: str) -> dict:
         return json.loads(r.read(1_000_000))
 
 
+LABEL = "KOZANE"          # start of every alert; --label adds the network, e.g. "KOZANE MAINNET"
+
+
 def alert(text: str) -> None:
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + text
     print(line, flush=True)
     url = os.environ.get("KOZANE_ALERT_WEBHOOK")
     if url:
         try:
-            body = json.dumps({"content": "[KOZANE] " + text, "text": "[KOZANE] " + text}).encode()
+            text = f"[{LABEL}] {text}"
+            body = json.dumps({"content": text, "text": text}).encode()
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
             urllib.request.urlopen(req, timeout=10).read()
         except Exception as e:
@@ -90,7 +94,10 @@ def main() -> None:
     ap.add_argument("--split", type=int, default=10, help="minutes of tip disagreement before alerting")
     ap.add_argument("--stall", type=int, default=30, help="minutes without a block before alerting")
     ap.add_argument("--rss-mb", type=int, default=1500, help="memory per node before alerting")
+    ap.add_argument("--label", default="", help="a word added to every alert, to tell networks apart (e.g. MAINNET)")
     a = ap.parse_args()
+    global LABEL
+    LABEL = f"KOZANE {a.label}".strip()
     m = Monitor(a.nodes, a.split, a.stall, a.rss_mb)
     alert(f"monitor started for {len(a.nodes)} node(s)")
     while True:

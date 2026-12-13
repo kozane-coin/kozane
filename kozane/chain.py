@@ -55,7 +55,11 @@ NETWORKS = {
     # Mainnet. genesis_message and genesis_time are set on launch day.
     "main": Params(genesis_message=b'KOZANE mainnet 2026-12-12 | Bitcoin block 979785 00000000000000000001ef81fd54b3db211d36cc11615bb4ad9254757b47e6c9', genesis_time=1797066600, genesis_nonce=213,
                    genesis_id=bytes.fromhex("d9634605e98e687c3399943ac7ea6551ef35e75664f9ca0ef1fc27324979a3ec"
-                                            "09d4a60892de182ef64bdc61abcd90cbbcc17927d5fce4f7fc243cab6d75ac2d")),
+                                            "09d4a60892de182ef64bdc61abcd90cbbcc17927d5fce4f7fc243cab6d75ac2d"),
+                   checkpoints=(
+                       (550, bytes.fromhex("e5eecb7e67eecae4caebfd8c1811c9c110f71e9ee38e51011b65c772c7acd239"
+                                           "90f411690da71a8d79df4f91b4b73441c2f406419fdee5adf41745847cb8fba6")),
+                   )),
     "test": Params(genesis_message=b"KOZANE testnet 2026-12", genesis_time=1_796_083_200, genesis_nonce=9955,
                    genesis_id=bytes.fromhex("3406e8f5c712751ec28feceeff7425474c1ba63311d7b59a83b2eb28b5e2e44f"
                                             "0b6ae0cacbb121786a3e2852bcf4a15217f3e001978dd01b59889552c148ef96"),
