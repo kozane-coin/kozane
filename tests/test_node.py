@@ -153,3 +153,113 @@ def test_fork_switch_with_blocks_on_disk(tmp_path):
         assert again.chain.tip == tip and len(again.chain.blocks) == 9      # genesis + 3 + 5
     finally:
         again.server.server_close()
+
+
+@pytest.mark.parametrize("own", [30, 100])
+def test_sync_crosses_a_fork_between_two_steps_back(tmp_path, monkeypatch, own):
+    """The peer's branch leaves ours deeper than one step of the walk back, but above the page the next
+    step fetches: that page holds only blocks we have. Sync must go on to the next page, not give up.
+    (Pages of 5 instead of 500, so 30 and 100 blocks stand for the real 257-524 and deeper ranges.)"""
+    import kozane.node as node_mod
+    monkeypatch.setattr(node_mod, "IDS_PER_REQUEST", 5)
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start()
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1")
+    try:
+        for block_id in _mine_on(a, 70, tag=b"c"):                 # 70 blocks both have
+            b.submit_block(a.chain.blocks[block_id], relay=False)
+        _mine_on(b, own, tag=b"b")                                 # b's own branch
+        _mine_on(a, own + 5, tag=b"a")                             # a's branch is longer
+        assert b.chain.tip != a.chain.tip
+        b.sync(f"127.0.0.1:{a.port}")
+        assert b.chain.tip == a.chain.tip
+        assert b.chain.utxo == a.chain.utxo
+    finally:
+        a.stop()
+        b.server.server_close()
+
+
+def test_node_nobody_can_reach_fetches_waiting_transactions(tmp_path):
+    """A node on a home connection does not announce itself, so no one pushes transactions to it.
+    It asks for them while syncing, and the blocks it mines carry them."""
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start()
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1", peers=[f"127.0.0.1:{a.port}"], announce=False).start()
+    try:
+        _mine_on(a, 4)
+        assert wait(lambda: b.chain.tip == a.chain.tip)
+        tx = a.send(b.key.address, 7 * COIN)
+        assert not a.peers                                         # a cannot push: it does not know b
+        assert wait(lambda: tx.txid in b.mempool)
+        b.set_mining(True)                                         # only b mines, so b's block confirms it
+        assert wait(lambda: tx.txid not in a.mempool and a.balance(b.key.address) >= 7 * COIN)
+        b.set_mining(False)
+        holder = next(x for x in a.chain.blocks if any(t.txid == tx.txid for t in a.chain.blocks[x].txs))
+        assert a.chain.blocks[holder].txs[0].outputs[0][0] == b.key.address
+    finally:
+        a.stop()
+        b.stop()
+
+
+def test_fetched_transactions_are_checked(tmp_path):
+    """What a peer lists in /mempool is not trusted: a transaction with a broken signature, one below the
+    minimum fee and one that is not the transaction asked for are all refused. A good one is taken."""
+    from dataclasses import replace
+
+    from kozane.chain import build_tx
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start()
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1")
+    peer = f"127.0.0.1:{a.port}"
+    try:
+        for block_id in _mine_on(a, 8):
+            b.submit_block(a.chain.blocks[block_id], relay=False)
+        good = a.send(b.key.address, COIN)
+        coins = [o for o, v in a.chain.utxo.items() if o not in good.inputs and v[0] == a.key.address]
+        one = lambda i, fee: build_tx(a.chain, [a.key], b.key.address, COIN, fee,
+                                      utxo={coins[i]: a.chain.utxo[coins[i]]})
+        signed = one(0, 100_000)
+        pub, sig = signed.witnesses[0]
+        forged = replace(signed, witnesses=((pub, sig[:-1] + bytes([sig[-1] ^ 1])),))
+        cheap = one(1, 0)
+        other = one(2, 100_000)
+        with a.lock:                                               # past a's own checks, straight into its list
+            a.mempool[forged.txid] = forged
+            a.mempool[cheap.txid] = cheap
+            a.mempool[b"\x07" * 64] = other                        # listed under an id that is not its own
+        b.sync(peer)
+        assert set(b.mempool) == {good.txid}
+        assert b._fails.get(peer, 0) == 0                          # the peer is not dropped for it
+        assert {t for p, t in b._bad_txs} == {forged.txid, cheap.txid, b"\x07" * 64}
+        b._bad_txs.clear()
+        with a.lock:                                               # the same payment with its real signature
+            a.mempool[signed.txid] = signed
+        b.sync(peer)
+        assert signed.txid in b.mempool                            # the earlier forgery did not block it
+    finally:
+        a.stop()
+        b.server.server_close()
+
+
+def test_peer_without_mempool_is_left_alone(tmp_path, monkeypatch):
+    """An older node answers 404 to /mempool. That is not a failed sync, and it is not asked every round."""
+    import kozane.node as node_mod
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start()
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1")
+    peer = f"127.0.0.1:{a.port}"
+    asked, real = [], node_mod._get
+
+    def old_version(p, path, *rest):
+        asked.append(path)
+        if path == "/mempool":
+            raise ValueError("unexpected HTTP status")
+        return real(p, path, *rest)
+    try:
+        for block_id in _mine_on(a, 4):
+            b.submit_block(a.chain.blocks[block_id], relay=False)
+        a.send(b.key.address, COIN)
+        monkeypatch.setattr(node_mod, "_get", old_version)
+        b.sync(peer)
+        b.sync(peer)
+        assert asked.count("/mempool") == 1 and not b.mempool
+        assert b._fails.get(peer, 0) == 0
+    finally:
+        a.stop()
+        b.server.server_close()

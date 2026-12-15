@@ -120,7 +120,7 @@ One reason the average block interval is longer than the target: for testing we 
 
 ## Issues raised and what we did
 
-The main problems found in the test and the reviews, and how each was handled.
+The main problems found in the test, in the reviews and in operation since the launch, and how each was handled.
 
 | Issue | What we did |
 |---|---|
@@ -136,6 +136,8 @@ The main problems found in the test and the reviews, and how each was handled.
 | The app sometimes did not start from a downloaded zip (Windows) | This is cleared automatically at start-up |
 | It was not clear from the screen that the number of CPUs cannot be changed while mining | Pointing at the CPU slider while mining now says so |
 | Right after start-up, mining could be started before the blocks had been fetched | Mining does not start while blocks are being fetched; the app asks to wait until it has caught up |
+| Nodes on home connections were never told of waiting payments, so the blocks they mined carried none | Every node now fetches the waiting payments from its peers itself (1.0.3) |
+| After the chain had split for a long stretch, a node could fail to catch up with the right branch | Catching up no longer stops half-way; it checks the peer's chain to its end (1.0.3) |
 
 ## Known limitations
 

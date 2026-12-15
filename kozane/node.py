@@ -1,7 +1,8 @@
 """Node: storage, mempool, simple P2P over HTTP, mining, wallet.
 
 Deliberately simple (early-Linux style):
-- HTTP. New blocks and transactions are POSTed to every known peer; every few seconds we check peers' tips and catch up.
+- HTTP. New blocks and transactions are POSTed to every known peer; every few seconds we check peers' tips and catch up,
+  and fetch the waiting transactions we do not have (a node nobody can reach is never POSTed anything).
 - Storage just appends blocks in arrival order to blocks.dat. Only an index (block id -> file position), headers and
   small transaction summaries stay in memory; full blocks are read back from the file when needed.
   On startup the file is re-read one block at a time and re-validated (signatures skipped).
@@ -49,6 +50,9 @@ MAX_PEER_FAILURES = 3         # consecutive failed syncs before a learned peer i
 PEER_BAN = 3600               # seconds a dropped peer is not re-learned from other nodes' lists
 RELAY_WORKERS = 8             # threads sending blocks and transactions out
 RELAY_QUEUE = 256             # pending sends; more are dropped
+POOL_IDS_PER_REQUEST = 1000   # waiting transactions one /mempool answer lists
+TXS_PER_SYNC = 50             # waiting transactions fetched from one peer per round
+NO_POOL_RETRY = 600           # seconds before a peer without /mempool (an older version) is asked again
 
 log = logging.getLogger("kozane")
 # Expected trouble caused by other nodes (bad data, timeouts) is a warning; anything else is an error.
@@ -283,6 +287,8 @@ class Node:
         self._good: set[str] = set()                 # peers whose last sync worked: the only ones we tell others
         self._dropped: dict[str, float] = {}         # peer -> time it may be learned again
         self._syncing: set[str] = set()
+        self._no_pool: dict[str, float] = {}         # peer without /mempool -> time to ask it again
+        self._bad_txs: dict[tuple[str, bytes], bytes] = {}   # (peer, txid) we refused -> our tip at that time
         self._relay_pool = ThreadPoolExecutor(RELAY_WORKERS)
         self._relay_slots = threading.BoundedSemaphore(RELAY_QUEUE)
         os.chmod(self.dir, 0o700)
@@ -417,6 +423,11 @@ class Node:
                     "rss_mb": _rss_mb(), "warnings": self.counter.warnings, "errors": self.counter.errors,
                     **({"app_latest": APP_LATEST} if APP_LATEST else {})}
 
+    def pool_ids(self) -> list[str]:
+        """Ids of the waiting transactions, oldest first (what /mempool answers)."""
+        with self.lock:
+            return [txid.hex() for txid in list(self.mempool)[:POOL_IDS_PER_REQUEST]]
+
     def main_ids(self, start: int) -> list[str]:
         with self.lock:
             ids, block_id = [], self.chain.tip
@@ -466,6 +477,10 @@ class Node:
         learned = [p for p in info["peers"] if isinstance(p, str)]
         for p in random.sample(learned, min(len(learned), PEERS_PER_RESPONSE)):
             self.add_peer(p)
+        self._sync_blocks(peer, info, deadline)
+        self._sync_txs(peer, info, deadline)
+
+    def _sync_blocks(self, peer: str, info: dict, deadline: float) -> None:
         while True:
             if time.monotonic() > deadline:        # let the other peers have their turn; we continue next round
                 return
@@ -481,22 +496,68 @@ class Node:
                 if start == 0 or (ids and ids[0] in self.chain.blocks):
                     break
                 back *= 4
+            # Walk forward from there, page by page, to the end of the peer's chain. A whole page of blocks
+            # we already have is not the end: the peer's branch may leave ours further up. (Stopping there
+            # left a node stuck for good when the branches parted between two steps of the walk back.)
             added = 0
-            for block_id in ids:
-                if block_id not in self.chain.blocks:
-                    block = Block.parse(_get(peer, f"/block/{block_id.hex()}"))
-                    if block.header.id != block_id:
-                        return
-                    added += self.submit_block(block, relay=False)
+            while True:
+                for block_id in ids:
+                    if block_id not in self.chain.blocks:
+                        block = Block.parse(_get(peer, f"/block/{block_id.hex()}"))
+                        if block.header.id != block_id:
+                            return
+                        added += self.submit_block(block, relay=False)
+                if len(ids) < IDS_PER_REQUEST or start > info["height"] or time.monotonic() > deadline:
+                    break
+                start += len(ids)
+                ids = [bytes.fromhex(x) for x in json.loads(_get(peer, f"/ids?from={start}"))]
             if not added:                      # no progress: stop instead of looping forever
                 return
-            if len(ids) < IDS_PER_REQUEST:
-                info = json.loads(_get(peer, "/info"))
-                with self.lock:
-                    if bytes.fromhex(info["tip"]) in self.chain.blocks:
-                        return
-                if info["height"] <= ours:
+            info = json.loads(_get(peer, "/info"))
+            with self.lock:
+                if bytes.fromhex(info["tip"]) in self.chain.blocks:
                     return
+            if info["height"] <= ours:
+                return
+
+    def _sync_txs(self, peer: str, info: dict, deadline: float) -> None:
+        """Fetch the waiting transactions the peer has and we do not. Transactions are pushed only to
+        peers whose address is known, so a node on a home connection would never see one (and would mine
+        empty blocks) unless it asks. Each one goes through submit_tx, exactly like a pushed one."""
+        if not info.get("mempool") or self._no_pool.get(peer, 0) > time.monotonic():
+            return
+        with self.lock:
+            if bytes.fromhex(info["tip"]) != self.chain.tip:     # another tip: its transactions may not fit ours
+                return
+        try:
+            listed = json.loads(_get(peer, "/mempool"))
+        except ValueError:                         # an older version: no /mempool (HTTP 404)
+            self._no_pool[peer] = time.monotonic() + NO_POOL_RETRY
+            return
+        if not isinstance(listed, list):
+            raise ValueError("bad /mempool answer")
+        fetched = 0
+        for item in listed[:POOL_IDS_PER_REQUEST]:
+            if fetched >= TXS_PER_SYNC or time.monotonic() > deadline:
+                return
+            txid = bytes.fromhex(item)
+            with self.lock:
+                tip = self.chain.tip
+                if txid in self.mempool or self._bad_txs.get((peer, txid)) == tip:
+                    continue
+            fetched += 1
+            try:
+                tx = Tx.parse(_get(peer, f"/tx/{txid.hex()}"))
+                if tx.txid != txid:
+                    raise ValidationError("not the transaction asked for")
+                self.submit_tx(tx)
+            except OSError:                        # the connection, not the transaction
+                raise
+            except Exception as e:                 # refused (or gone meanwhile): not again from this peer on this tip
+                if len(self._bad_txs) >= 4096:
+                    self._bad_txs.clear()
+                self._bad_txs[(peer, txid)] = tip
+                log.info("transaction %s from %s not taken: %r", txid.hex()[:16], peer, e)
 
     def add_peer(self, peer, announced: bool = False) -> None:
         """Remember a peer learned from the network. Only public IPv4 HOST:PORT,
@@ -772,6 +833,12 @@ def _handler(node: Node):
                     return self._reply(200, node.info())
                 if path == "/ids":
                     return self._reply(200, node.main_ids(int(query.removeprefix("from="))))
+                if path == "/mempool":
+                    return self._reply(200, node.pool_ids())
+                if path.startswith("/tx/"):
+                    tx = node.mempool.get(bytes.fromhex(path[4:]))
+                    if tx:
+                        return self._reply(200, tx.full(), "application/octet-stream")
                 if path.startswith("/block/"):
                     block = node.chain.blocks.get(bytes.fromhex(path[7:]))
                     if block:
