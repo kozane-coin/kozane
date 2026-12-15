@@ -16,7 +16,7 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 LAUNCH_UTC = "2026-12-12T09:00:00Z"            # mainnet start (18:00 JST)
 X_URL = "https://x.com/kozane_coin"
 SITE_URL = "https://kozane.org/#download"
@@ -26,9 +26,11 @@ UNREACHABLE_AFTER = 45                          # seconds without any reachable 
 FROZEN = getattr(sys, "frozen", False)
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 MAC = sys.platform == "darwin"
+LINUX = sys.platform.startswith("linux")
 NATIVE = BASE / "native" if FROZEN else BASE / "dist" / ("mac-native" if MAC else "win-native")
 UI = BASE / "ui" if FROZEN else BASE / "app" / "ui"
 # Tell the kozane package where the native libraries are, before importing it (worker processes inherit this).
+# On Linux there is no such folder: the libraries sit in .venv next to the kozane package, where it looks by itself.
 _RX = NATIVE / ("librandomx.dylib" if MAC else "randomx.dll")
 if _RX.exists():
     os.environ.setdefault("KOZANE_RANDOMX_LIB", str(_RX))
@@ -37,13 +39,14 @@ if not FROZEN:
     sys.path.insert(0, str(BASE))
 
 HOME = (Path.home() / "Library" / "Application Support" if MAC
+        else Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) if LINUX
         else Path(os.environ.get("APPDATA", Path.home()))) / "KOZANE"
 
 
 def _open_path(p: Path) -> None:
-    if MAC:
+    if MAC or LINUX:
         import subprocess
-        subprocess.run(["open", str(p)])
+        subprocess.run(["open" if MAC else "xdg-open", str(p)])
     else:
         os.startfile(p)
 
@@ -346,9 +349,14 @@ class Api:
         webbrowser.open(SITE_URL)                       # fixed URL only; never one from the network
 
     def copy(self, text: str) -> None:
+        import shutil
         import subprocess
         if MAC:
             subprocess.run(["pbcopy"], input=str(text).encode())
+        elif LINUX:                                     # Wayland first, then X11; whichever this desktop has
+            for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
+                if shutil.which(cmd[0]):
+                    return subprocess.run(cmd, input=str(text).encode()) and None
         else:
             subprocess.run(["clip"], input=str(text).encode("utf-16-le"), creationflags=0x08000000)   # CREATE_NO_WINDOW
 

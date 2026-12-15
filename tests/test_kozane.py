@@ -206,6 +206,7 @@ def test_mainnet_ships_a_checkpoint():
     assert cps == tuple(sorted(cps)), "checkpoints must be in order of height"
     for height, block_id in cps:
         assert height > 0 and len(block_id) == 64
+    assert {550, 2000} <= {height for height, _ in cps}, "an earlier checkpoint was dropped"
 
 
 def test_immature_coinbase_rejected(keys):

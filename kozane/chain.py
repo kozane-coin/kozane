@@ -59,6 +59,8 @@ NETWORKS = {
                    checkpoints=(
                        (550, bytes.fromhex("e5eecb7e67eecae4caebfd8c1811c9c110f71e9ee38e51011b65c772c7acd239"
                                            "90f411690da71a8d79df4f91b4b73441c2f406419fdee5adf41745847cb8fba6")),
+                       (2000, bytes.fromhex("e830371c148dd99c092789116f29bb327c45687040eb944fcc60bcdf17822cc7"
+                                            "0b75c21014672296037e18d9f146c87c68b93b31bf693752f86ca360900721ab")),
                    )),
     "test": Params(genesis_message=b"KOZANE testnet 2026-12", genesis_time=1_796_083_200, genesis_nonce=9955,
                    genesis_id=bytes.fromhex("3406e8f5c712751ec28feceeff7425474c1ba63311d7b59a83b2eb28b5e2e44f"
