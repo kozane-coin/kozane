@@ -98,7 +98,9 @@ function render(s, langOnly = false) {
   $("#peerTxt").innerHTML = live ? t("peers", s.peers) : `<span class="offline">${t("offline")}</span>`;
   $("#unreach").classList.toggle("on", !!s.unreachable);
   if (s.unreachable) $("#unreach").innerHTML = t(s.net === "test" ? "unreach.test" : "unreach.main");
-  const ver = v => String(v).split(".").map(Number), newer = (a, b) => { a = ver(a); b = ver(b); for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); return false; };
+  // 1.0.4 -> [1, 0, 4]. Non-digits count as 0, so a local build like "1.0.4-fast-test" compares as 1.0.4.
+  const ver = v => { const p = String(v).split(".").slice(0, 3).map(x => parseInt(x.replace(/\D/g, ""), 10) || 0); while (p.length < 3) p.push(0); return p; };
+  const newer = (a, b) => { a = ver(a); b = ver(b); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
   $("#update").classList.toggle("on", !!(s.latest && newer(s.latest, s.app_version)));   // only when the seeds announce a newer one
   if (s.latest) $("#update").innerHTML = t("update", String(s.latest).replace(/[^0-9.]/g, ""));   // digits only: the text comes from the network
   const shown = s.spendable - s.pending_out + s.pending_in;

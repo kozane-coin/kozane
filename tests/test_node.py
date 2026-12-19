@@ -1,11 +1,13 @@
 """Run three local nodes: sync, payments, restart, and rejection of bad data."""
+import json
 import time
 import urllib.error
 import urllib.request
 
 import pytest
 
-from kozane.chain import COIN, mine
+from kozane import node as node_mod
+from kozane.chain import COIN, Block, mine
 from kozane.node import Node
 
 
@@ -263,3 +265,115 @@ def test_peer_without_mempool_is_left_alone(tmp_path, monkeypatch):
     finally:
         a.stop()
         b.server.server_close()
+
+
+def test_a_branch_from_a_home_node_reaches_a_peer_that_knows_none_of_it(tmp_path):
+    """FIXES 25: a node nobody can reach pushes the parents a peer is missing, so its branch travels."""
+    home = Node("regtest", tmp_path / "home", host="127.0.0.1", announce=False).start(mining=True)
+    assert wait(lambda: home.chain.height >= 5)
+    home.set_mining(False)
+    server = Node("regtest", tmp_path / "server", host="127.0.0.1").start()
+    try:
+        assert server.chain.height == 0                        # it knows nothing but the genesis
+        peer = f"127.0.0.1:{server.port}"
+        with home._peer_lock:
+            home.peers.add(peer)
+        with home.lock:
+            tip = home.chain.blocks[home.chain.tip]
+        home._push_block(peer, tip)                            # only the tip is offered
+        assert server.chain.tip == home.chain.tip              # yet the whole branch arrived
+        assert server.chain.height == home.chain.height
+    finally:
+        for n in (home, server):
+            n.stop()
+
+
+def test_a_peer_cannot_steer_the_backfill_off_our_own_chain(tmp_path, monkeypatch):
+    """A "need" that is not the parent of what we just sent is not followed, however often it is sent."""
+    home = Node("regtest", tmp_path / "home", host="127.0.0.1", announce=False).start(mining=True)
+    try:
+        assert wait(lambda: home.chain.height >= 3)
+        home.set_mining(False)
+        sent = []
+
+        def fake_get(peer, path, my_port=None, body=None):
+            sent.append(body)
+            return json.dumps({"new": False, "need": "ff" * 64}).encode()   # a parent we never sent
+
+        monkeypatch.setattr(node_mod, "_get", fake_get)
+        with home.lock:
+            tip = home.chain.blocks[home.chain.tip]
+        home._push_block("10.0.0.1:1", tip)
+        assert len(sent) == 1                                  # one try, then we stop
+    finally:
+        home.stop()
+
+
+def test_the_backfill_does_not_walk_further_back_than_the_limit(tmp_path, monkeypatch):
+    """A peer that is behind by more than BACKFILL_BLOCKS is not sent a long run it cannot use."""
+    monkeypatch.setattr(node_mod, "BACKFILL_BLOCKS", 3)
+    home = Node("regtest", tmp_path / "home", host="127.0.0.1", announce=False).start(mining=True)
+    try:
+        assert wait(lambda: home.chain.height >= 8)
+        home.set_mining(False)
+        sent = []
+
+        def fake_get(peer, path, my_port=None, body=None):
+            sent.append(body)
+            parent = Block.parse(body).header.prev.hex()
+            return json.dumps({"new": False, "need": parent}).encode()      # never satisfied
+
+        monkeypatch.setattr(node_mod, "_get", fake_get)
+        with home.lock:
+            tip = home.chain.blocks[home.chain.tip]
+        home._push_block("10.0.0.1:1", tip)
+        assert len(sent) == 3                                  # the limit, and nothing is pushed forward after it
+    finally:
+        home.stop()
+
+
+def test_an_older_peer_that_does_not_report_the_missing_parent_is_asked_once(tmp_path, monkeypatch):
+    """1.0.3 and earlier answer {"new": false}: we must not keep walking back against them."""
+    home = Node("regtest", tmp_path / "home", host="127.0.0.1", announce=False).start(mining=True)
+    try:
+        assert wait(lambda: home.chain.height >= 3)
+        home.set_mining(False)
+        sent = []
+
+        def fake_get(peer, path, my_port=None, body=None):
+            sent.append(body)
+            return json.dumps({"new": False}).encode()
+
+        monkeypatch.setattr(node_mod, "_get", fake_get)
+        with home.lock:
+            tip = home.chain.blocks[home.chain.tip]
+        home._push_block("10.0.0.1:1", tip)
+        assert len(sent) == 1
+    finally:
+        home.stop()
+
+
+def test_a_longer_branch_pushed_from_a_home_node_takes_over(tmp_path):
+    """The case of 2026-12-16: the home node's branch is the heavier one. Once it can be delivered,
+    the peer walks back to the fork and switches to it."""
+    server = Node("regtest", tmp_path / "server", host="127.0.0.1").start()
+    home = Node("regtest", tmp_path / "home", host="127.0.0.1", announce=False)
+    try:
+        for block_id in _mine_on(server, 5, tag=b"s"):
+            assert home.submit_block(server.chain.blocks[block_id], relay=False)
+        assert home.chain.tip == server.chain.tip                  # a common start
+        _mine_on(server, 3, tag=b"x")                              # the server goes its own way
+        _mine_on(home, 6, tag=b"h")                                # the home node mines a longer branch, alone
+        assert home.chain.tip != server.chain.tip
+        assert home.chain.height > server.chain.height
+        peer = f"127.0.0.1:{server.port}"
+        with home._peer_lock:
+            home.peers.add(peer)
+        with home.lock:
+            tip = home.chain.blocks[home.chain.tip]
+        home._push_block(peer, tip)
+        assert server.chain.tip == home.chain.tip                  # it switched to the heavier branch
+        assert server.chain.utxo == home.chain.utxo
+    finally:
+        server.stop()
+        home.server.server_close()

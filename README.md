@@ -138,6 +138,9 @@ The main problems found in the test, in the reviews and in operation since the l
 | Right after start-up, mining could be started before the blocks had been fetched | Mining does not start while blocks are being fetched; the app asks to wait until it has caught up |
 | Nodes on home connections were never told of waiting payments, so the blocks they mined carried none | Every node now fetches the waiting payments from its peers itself (1.0.3) |
 | After the chain had split for a long stretch, a node could fail to catch up with the right branch | Catching up no longer stops half-way; it checks the peer's chain to its end (1.0.3) |
+| Blocks mined where nobody can reach the node (a home connection) could fail to reach other nodes at all | A node now also sends the earlier block its peer is missing (1.0.4) |
+| The app's count of blocks found stopped at 200, and went down when a payment arrived | It now counts every block that wallet mined (1.0.4) |
+| On the mainnet the app never showed the notice that a new version is out | It now asks the network it is on (1.0.4) |
 
 ## Known limitations
 

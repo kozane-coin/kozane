@@ -16,7 +16,7 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 LAUNCH_UTC = "2026-12-12T09:00:00Z"            # mainnet start (18:00 JST)
 X_URL = "https://x.com/kozane_coin"
 SITE_URL = "https://kozane.org/#download"
@@ -41,6 +41,21 @@ if not FROZEN:
 HOME = (Path.home() / "Library" / "Application Support" if MAC
         else Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) if LINUX
         else Path(os.environ.get("APPDATA", Path.home()))) / "KOZANE"
+
+
+def _parts(v: str) -> tuple[int, int, int]:
+    """1.0.4 -> (1, 0, 4). Anything that is not a number counts as 0, so a local build
+    such as "1.0.4-fast-test" compares as 1.0.4 and not as 1.0.0."""
+    out = []
+    for piece in str(v).split(".")[:3]:
+        digits = "".join(c for c in piece if c.isdigit())
+        out.append(int(digits) if digits else 0)
+    return tuple(out + [0, 0, 0])[:3]        # type: ignore[return-value]
+
+
+def _newer(a: str, b: str) -> bool:
+    """Is version a newer than version b?"""
+    return _parts(a) > _parts(b)
 
 
 def _open_path(p: Path) -> None:
@@ -91,6 +106,8 @@ class Api:
         self._hashrate = 0.0
         self._hist_key = None
         self._hist = []
+        self._found = 0            # blocks we mined on the whole chain, not just the events we show
+        self._mined_total = 0
         self._latest = None
         threading.Thread(target=self._check_latest, daemon=True).start()
 
@@ -109,18 +126,23 @@ class Api:
         save_settings(self._s)
 
     def _check_latest(self) -> None:
-        """Ask the seed nodes for the newest app version (their /info "app_latest"). Shown as a notice only."""
+        """Ask the seeds of the network we are on for the newest app version (their /info "app_latest").
+        Only those seeds: the other network's nodes announce whatever version they were deployed with,
+        which is usually older, and comparing against it would hide every notice. Shown as a notice only."""
         from kozane.__main__ import SEEDS
         while True:
-            for seed in SEEDS["test"] + SEEDS["main"]:
+            net, best = self._net, None
+            for seed in SEEDS[net]:
                 try:
                     with urllib.request.urlopen(f"http://{seed}/info", timeout=10) as r:
                         v = json.loads(r.read(100_000)).get("app_latest")
-                    if isinstance(v, str) and len(v) < 20:
-                        self._latest = v
-                        break
                 except Exception:
                     continue
+                if isinstance(v, str) and len(v) < 20 and (best is None or _newer(v, best)):
+                    best = v                      # the newest of the answers: one stale seed does not hold it back
+            if self._net != net:                  # switched network while asking: that answer is not ours
+                continue
+            self._latest = best
             time.sleep(600)
 
     @staticmethod
@@ -176,6 +198,7 @@ class Api:
                 self._node.stop()
                 self._node = None
             self._s["net"] = net
+            self._latest = None                   # the other network announces its own version
             self._save()
         return self.boot()
 
@@ -277,7 +300,9 @@ class Api:
             connected = len(n._good & n.peers)               # peers whose last sync worked
         key = (tip, info["mempool"])
         if key != self._hist_key:
-            self._hist, self._hist_key = n.history(200), key
+            ev = n.wallet_events(100)
+            self._hist, self._found, self._mined_total = ev["events"], ev["found"], ev["mined_total"]
+            self._hist_key = key
         net_hr = (2 ** 256 / (target + 1)) / n.params.target_spacing      # expected hashes per block / spacing
         summary = n.wallet_summary()
         return {
@@ -286,8 +311,8 @@ class Api:
             "mining": n.mining, "hashrate": self._hashrate, "net_hashrate": net_hr, "rss_mb": info["rss_mb"],
             "coin": COIN, "spendable": summary["spendable"], "immature": summary["immature"],
             "pending_out": summary["pending_out"], "pending_in": summary["pending_in"],
-            "found": sum(1 for e in self._hist if e["kind"] == "mined"),
-            "history": self._hist[:100], "blocks": n.recent_blocks(40), "latest": self._latest,
+            "found": self._found, "mined_total": self._mined_total,
+            "history": self._hist, "blocks": n.recent_blocks(40), "latest": self._latest,
             "app_version": APP_VERSION, "last_hash": n.last_hash if n.mining else "",
             "before_launch": n.mining and n.before_launch,
             "syncing": self._catching_up(info["height"], now),

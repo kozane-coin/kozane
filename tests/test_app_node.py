@@ -176,3 +176,77 @@ def test_catching_up_guess_only_in_the_first_rush():
     quiet._started, quiet._catchup = 1000.0, {"done": False, "seen": False, "hist": []}
     assert quiet._catching_up(7, 1005) is False and quiet._catching_up(7, 1031) is False   # already up to date
     assert quiet._catching_up(30, 1033) is False                   # and it stays off
+
+
+def test_found_counts_every_block_we_mined_not_only_the_shown_events(tmp_path):
+    """FIXES 26: the count of blocks we found is over the whole chain. Receiving coins does not lower it."""
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start(mining=True)
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1", peers=[f"127.0.0.1:{a.port}"]).start(mining=True)
+    try:
+        assert wait(lambda: a.chain.height >= 12 and b.wallet_summary()["spendable"] >= 3 * COIN)
+        small = a.wallet_events(2)
+        assert len(small["events"]) == 2                            # only two shown
+        assert small["found"] == len([e for e in a.all_events() if e["kind"] == "mined"])
+        assert small["found"] > 2                                   # but the count is not cut down to them
+        assert small["mined_total"] == sum(e["amount"] for e in a.all_events() if e["kind"] == "mined")
+        before = a.wallet_events(2)["found"]
+
+        b.send(a.key.address, 2 * COIN)                             # an "in" event arrives
+        assert wait(lambda: any(e["kind"] == "in" for e in a.all_events()))
+        after = a.wallet_events(2)
+        assert after["found"] >= before                              # it never pushes a mined block out of the count
+        assert after["events"][0]["kind"] == "in"                    # even though it takes the newest slot
+        assert a.history(5) == a.all_events()[:5]
+    finally:
+        for n in (a, b):
+            n.stop()
+
+
+def test_the_update_notice_asks_only_the_seeds_of_the_network_we_are_on(monkeypatch, tmp_path):
+    """FIXES 27: on the mainnet the app must not compare itself with what a testnet seed announces."""
+    import json as _json
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+    import kozane_app
+
+    assert kozane_app._parts("1.0.4-fast-test") == (1, 0, 4)        # a local build is not read as 1.0.0
+    assert kozane_app._newer("1.0.4", "1.0.3") and not kozane_app._newer("1.0.0", "1.0.3")
+
+    announced = {"test.example:1": "9.9.9", "main.example:1": "1.0.4", "main.example:2": "1.0.3"}
+    asked = []
+
+    class _Answer:
+        def __init__(self, seed):
+            self.seed = seed
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return _json.dumps({"app_latest": announced[self.seed]}).encode()
+
+    def fake_open(url, timeout=0):
+        seed = url[len("http://"):-len("/info")]
+        asked.append(seed)
+        if seed not in announced:
+            raise OSError("down")
+        return _Answer(seed)
+
+    monkeypatch.setattr(kozane_app.urllib.request, "urlopen", fake_open)
+    monkeypatch.setattr(kozane_app.time, "sleep", lambda s: (_ for _ in ()).throw(StopIteration))
+    monkeypatch.setitem(__import__("kozane.__main__", fromlist=["SEEDS"]).SEEDS, "test", ["test.example:1"])
+    monkeypatch.setitem(__import__("kozane.__main__", fromlist=["SEEDS"]).SEEDS, "main",
+                        ["main.example:1", "main.example:2", "main.example:3"])
+
+    api = kozane_app.Api.__new__(kozane_app.Api)
+    api._latest, api._s = None, {"net": "main"}
+    try:
+        api._check_latest()
+    except StopIteration:
+        pass
+    assert "test.example:1" not in asked                            # the other network is never asked
+    assert api._latest == "1.0.4"                                   # the newest answer, and a dead seed is skipped

@@ -53,6 +53,7 @@ RELAY_QUEUE = 256             # pending sends; more are dropped
 POOL_IDS_PER_REQUEST = 1000   # waiting transactions one /mempool answer lists
 TXS_PER_SYNC = 50             # waiting transactions fetched from one peer per round
 NO_POOL_RETRY = 600           # seconds before a peer without /mempool (an older version) is asked again
+BACKFILL_BLOCKS = 50          # how far back we walk when a peer does not know the parent of a block we send
 
 log = logging.getLogger("kozane")
 # Expected trouble caused by other nodes (bad data, timeouts) is a warning; anything else is an error.
@@ -376,6 +377,11 @@ class Node:
         return True
 
     def submit_block(self, block: Block, origin: str | None = None, relay: bool = True) -> bool:
+        return self.take_block(block, origin, relay)["new"]
+
+    def take_block(self, block: Block, origin: str | None = None, relay: bool = True) -> dict:
+        """submit_block, but the answer also names the parent we are missing, if any. A sender that
+        cannot be reached from here (a home machine) pushes that parent itself, so its branch travels."""
         with self.lock:
             prev = block.header.prev
             if prev != bytes(len(prev)) and prev not in self.chain.blocks:
@@ -383,16 +389,16 @@ class Node:
             else:
                 unknown_parent = False
                 if not self._accept(block):
-                    return False
+                    return {"new": False}
                 log.info("block %d %s from %s", self.chain.meta[block.header.id].height,
                          block.header.id.hex()[:16], origin or "self/sync")
         if unknown_parent:                      # we are missing blocks: catch up from the sender
             if origin in self.peers and origin not in self._syncing:     # no thread per unknown block
                 threading.Thread(target=self.sync, args=(origin,), daemon=True).start()
-            return False
+            return {"new": False, "need": prev.hex()}
         if relay:
-            self._relay("/block", block.serialize())
-        return True
+            self._relay_block(block)
+        return {"new": True}
 
     # ----- networking -----
     def _relay(self, path: str, body: bytes) -> None:
@@ -411,6 +417,43 @@ class Node:
                     self._relay_pool.submit(send, peer)
                 except RuntimeError:               # pool already shut down
                     self._relay_slots.release()
+
+    def _relay_block(self, block: Block) -> None:
+        """Push a block to every peer, each in its own task (see _relay)."""
+        def send(peer):
+            try:
+                self._push_block(peer, block)
+            except Exception:
+                pass
+            finally:
+                self._relay_slots.release()
+        for peer in list(self.peers):
+            if self._relay_slots.acquire(blocking=False):
+                try:
+                    self._relay_pool.submit(send, peer)
+                except RuntimeError:               # pool already shut down
+                    self._relay_slots.release()
+
+    def _push_block(self, peer: str, block: Block) -> None:
+        """Send one block. While the peer answers that it does not know the parent, walk back through
+        our own chain and send that parent instead; once one lands, push the children forward again.
+        We follow "need" only when it names the parent of what we just sent, so a peer cannot steer
+        us anywhere but back along our own chain, at most BACKFILL_BLOCKS steps."""
+        port = self.port if self.announce else None
+        later: list[Block] = []                    # sent too early, newest first
+        for _ in range(BACKFILL_BLOCKS):
+            answer = json.loads(_get(peer, "/block", port, block.serialize()))
+            if answer.get("need") != block.header.prev.hex():    # taken, already known, or an older version
+                break
+            parent = self.chain.blocks.get(block.header.prev)       # FileBlocks guards itself: no node lock
+            if parent is None:                     # we are missing it too: nothing more we can do
+                return
+            later.append(block)
+            block = parent
+        else:
+            return                                 # the gap is deeper than we walk: do not send a run it cannot use
+        for b in reversed(later):
+            _get(peer, "/block", port, b.serialize())
 
     def info(self) -> dict:
         with self._peer_lock:
@@ -690,6 +733,10 @@ class Node:
             return {"spendable": spendable, "immature": immature, "pending_out": pending_out, "pending_in": pending_in}
 
     def history(self, limit: int = 100) -> list[dict]:
+        """The newest `limit` events (see all_events)."""
+        return self.all_events()[:limit]
+
+    def all_events(self) -> list[dict]:
         """Our payments, receipts and mining rewards on the main chain (newest first), then the mempool.
         Walks the whole chain, but only the small in-memory summaries (no disk reads)."""
         me = self.key.address
@@ -732,7 +779,13 @@ class Node:
             event(tx, None, None)
         for e in events:
             e["confirmations"] = 0 if e["height"] is None else height - e["height"] + 1
-        return events[::-1][:limit]
+        return events[::-1]
+
+    def wallet_events(self, limit: int = 100) -> dict:
+        """The newest `limit` events, plus totals counted over the whole chain (not just those events)."""
+        events = self.all_events()
+        mined = [e for e in events if e["kind"] == "mined"]
+        return {"events": events[:limit], "found": len(mined), "mined_total": sum(e["amount"] for e in mined)}
 
     def recent_blocks(self, n: int = 40) -> list[dict]:
         """The last n blocks of the main chain, oldest first."""
@@ -861,7 +914,7 @@ def _handler(node: Node):
             origin = self._learn_peer()
             try:
                 if self.path == "/block":
-                    return self._reply(200, {"new": node.submit_block(Block.parse(body), origin)})
+                    return self._reply(200, node.take_block(Block.parse(body), origin))
                 if self.path == "/tx":
                     return self._reply(200, {"new": node.submit_tx(Tx.parse(body))})
                 if self.path == "/send":            # wallet: this machine only, and only with the token
