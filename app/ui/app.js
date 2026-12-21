@@ -117,6 +117,8 @@ function render(s, langOnly = false) {
   // mining
   const [hv, hu] = unit(s.hashrate); $("#hr").textContent = hu === "H/s" ? Math.round(hv) : hv.toFixed(2); $("#hrUnit").textContent = hu;
   $("#found").textContent = s.found;
+  if (s.fast_error && FAST) { FAST = false; renderFast(); toast(t("fast.failed")); }      // not enough memory: it went on in normal mode
+  else if (FAST && s.fast && !FAST_SAID) { FAST_SAID = true; toast(t("fast.now")); }      // the table is built and it is hashing
   $("#mem").textContent = (s.rss_mb / 1024).toFixed(1);
   if (s.mining && s.hashrate > 0) {
     const sec = s.net_hashrate * 120 / s.hashrate;
@@ -201,18 +203,38 @@ function renderMineButton() {
   $("#mineState span").textContent = t(MINING ? "m.on" : "m.off");
   $("#power span").textContent = t(MINING ? "m.stop" : "m.start");
   $("#cores").disabled = MINING;
+  if (typeof renderFast === "function") renderFast();
 }
 $("#cores").oninput = coresText;
 /* the CPU slider is locked while mining: say so when the pointer comes to it */
-$(".cores").onmouseenter = $(".cores").onclick = () => { if (MINING) toast(t("m.locked")); };
+$(".cores:not(.fastrow)").onmouseenter = $(".cores:not(.fastrow)").onclick = () => { if (MINING) toast(t("m.locked")); };
 $("#power").onclick = async () => {
   if (!MINING && ST && ST.syncing) return toast(t("m.syncing"));
   const on = !MINING, cores = +$("#cores").value;
-  const r = await B.set_mining(on, cores);
+  const r = await B.set_mining(on, cores, on && FAST);
   if (r.error === "busy") return toast(t("m.busy"));
   if (r.error) return;
   MINING = r.mining; renderMineButton(); hrHist.length = 0;
-  toast(MINING ? t("m.started", cores) : t("m.stopped"));
+  if (MINING && FAST) toast(t("fast.ready"));
+  else toast(MINING ? t("m.started", cores) : t("m.stopped"));
+};
+
+/* fast mode: asked for each time the app runs, never remembered, so a restart always comes back to normal mode */
+let FAST = false, FAST_SAID = false;
+function renderFast() {
+  $("#fastSw").classList.toggle("on", FAST);
+  $("#fastSw").setAttribute("aria-checked", FAST ? "true" : "false");
+  $("#fastSw").disabled = MINING;
+  $("#fastTxt").textContent = t(FAST ? "fast.on" : "fast.off");
+}
+$("#fastSw").onclick = () => {
+  if (MINING) return toast(t("fast.locked"));
+  if (FAST) { FAST = false; renderFast(); return toast(t("fast.back")); }
+  $("#m-fast").classList.add("on");
+};
+$("#fastGo").onclick = () => {
+  $("#m-fast").classList.remove("on");
+  FAST = true; FAST_SAID = false; renderFast();
 };
 
 /* network switch */

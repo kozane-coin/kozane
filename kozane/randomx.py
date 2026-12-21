@@ -52,3 +52,54 @@ def hash(key: bytes, data: bytes) -> bytes:  # noqa: A001
     with _lock:
         _lib.randomx_calculate_hash(_vm(key), data, len(data), out)
     return out.raw
+
+
+# ----- fast mode (mining only): one 2 GB dataset per process, shared by its threads. Same hash values as light mode. -----
+FLAG_FULL_MEM = 4
+_lib.randomx_alloc_dataset.restype = ct.c_void_p
+_lib.randomx_alloc_dataset.argtypes = [ct.c_int]
+_lib.randomx_dataset_item_count.restype = ct.c_ulong
+_lib.randomx_init_dataset.argtypes = [ct.c_void_p, ct.c_void_p, ct.c_ulong, ct.c_ulong]
+_lib.randomx_release_dataset.argtypes = [ct.c_void_p]
+_fast: dict = {}                  # at most one entry: key -> (dataset, [one VM per thread])
+
+
+def fast_vms(key: bytes, threads: int) -> list[int]:
+    """The VMs of this process for the key, building the dataset first (takes a while, uses all the threads)."""
+    if key not in _fast:
+        for old_dataset, old_vms in _fast.values():            # the key changed: free the old dataset
+            for vm in old_vms:
+                _lib.randomx_destroy_vm(vm)
+            _lib.randomx_release_dataset(old_dataset)
+        _fast.clear()
+        cache = _lib.randomx_alloc_cache(_FLAGS)
+        dataset = _lib.randomx_alloc_dataset(_FLAGS | FLAG_FULL_MEM)
+        if not cache or not dataset:                           # too little memory: the caller falls back to light mode
+            if cache:
+                _lib.randomx_release_cache(cache)
+            if dataset:
+                _lib.randomx_release_dataset(dataset)
+            raise MemoryError("cannot allocate the RandomX dataset (needs about 2.3 GB)")
+        _lib.randomx_init_cache(cache, key, len(key))
+        items = _lib.randomx_dataset_item_count()
+        step = -(-items // threads)
+        ts = [threading.Thread(target=_lib.randomx_init_dataset, args=(dataset, cache, a, min(step, items - a)))
+              for a in range(0, items, step)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        _lib.randomx_release_cache(cache)
+        vms = [_lib.randomx_create_vm(_FLAGS | FLAG_FULL_MEM, None, dataset) for _ in range(threads)]
+        if not all(vms):
+            for vm in vms:
+                if vm:
+                    _lib.randomx_destroy_vm(vm)
+            _lib.randomx_release_dataset(dataset)
+            raise MemoryError("cannot create a RandomX VM for the dataset")
+        _fast[key] = (dataset, vms)
+    return _fast[key][1]
+
+
+def fast_hash(vm: int, data: bytes) -> bytes:
+    out = ct.create_string_buffer(32)
+    _lib.randomx_calculate_hash(vm, data, len(data), out)
+    return out.raw

@@ -17,6 +17,7 @@ import logging
 import logging.handlers
 import multiprocessing
 import os
+import queue
 import random
 import secrets
 import socket
@@ -54,6 +55,7 @@ POOL_IDS_PER_REQUEST = 1000   # waiting transactions one /mempool answer lists
 TXS_PER_SYNC = 50             # waiting transactions fetched from one peer per round
 NO_POOL_RETRY = 600           # seconds before a peer without /mempool (an older version) is asked again
 BACKFILL_BLOCKS = 50          # how far back we walk when a peer does not know the parent of a block we send
+FAST_START_WAIT = 300         # seconds to wait for the first fast-mode answer (building the table is slow) before giving up on it
 
 log = logging.getLogger("kozane")
 # Expected trouble caused by other nodes (bad data, timeouts) is a warning; anything else is an error.
@@ -193,6 +195,31 @@ def _search(prefix: bytes, target: int, key: bytes, start: int, count: int):
     return None, h.hex()
 
 
+def _search_fast(prefix: bytes, target: int, key: bytes, start: int, threads: int, seconds: float = 1.0):
+    """Runs in a mining worker process, fast mode: its threads share one 2 GB dataset and hash for about
+    `seconds`. The hash values are the same as in light mode; only the way they are computed differs.
+    Returns (nonce or None, last hash, hashes done)."""
+    from . import randomx
+    vms = randomx.fast_vms(key, threads)                  # the first call builds the dataset
+    found, done, last = [], [0] * threads, [b""] * threads
+    end = time.time() + seconds
+
+    def run(i: int) -> None:
+        nonce, h = start + (i << 32), b""
+        while not found and (done[i] & 15 or time.time() < end):
+            h = randomx.fast_hash(vms[i], prefix + struct.pack(">Q", nonce))
+            done[i] += 1
+            if int.from_bytes(h, "big") <= target:
+                found.append(nonce)
+            nonce += 1
+        last[i] = h
+
+    ts = [threading.Thread(target=run, args=(i,)) for i in range(threads)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    return (found[0] if found else None), last[0].hex(), sum(done)
+
+
 def _kill_later(get_sock) -> threading.Timer:
     """Shut the socket down after HTTP_DEADLINE seconds. The socket timeout only limits each single
     read, so a peer sending one byte every few seconds would otherwise hold us forever."""
@@ -274,6 +301,8 @@ class Node:
         # announce=False (home connection): never tell peers our port, so our address is not passed around
         self.announce = announce
         self.hashes = 0                              # hashes tried by our miner (for the hashrate display)
+        self.fast = 0                                # fast mode: threads per mining process (0 = light mode)
+        self.fast_error = ""                         # why fast mode could not start, if it could not
         self.last_hash = ""                          # the latest one (shown by the desktop app)
         self.before_launch = False                   # mining is on but the network has not started yet
         self.dir = Path(datadir)
@@ -826,19 +855,80 @@ class Node:
                         self._mined(Block(replace(header, nonce=nonce), all_txs))
                         break
 
-    def start(self, mining: bool = False, procs: int = 1) -> "Node":
+    def _mine_loop_fast(self, n: int, threads: int) -> None:
+        """Fast mode. n processes, each with `threads` threads sharing one 2 GB RandomX dataset, and no waiting:
+        a process is given its next piece of work as soon as it hands the last one in. The hash values are the
+        same as in light mode. If the dataset does not fit, fall back to light mode instead of stopping.
+        Light mode (_mine_loop and _mine_loop_procs) is deliberately left untouched, so switching back to it
+        is a return to exactly the arrangement that was running before."""
+        address = self.key.address
+        self.fast, self.fast_error = threads, ""
+        noted = [time.time(), self.hashes]
+        quiet = time.time()                             # when we last heard from a mining process
+        done: queue.SimpleQueue = queue.SimpleQueue()
+        with multiprocessing.get_context("spawn").Pool(n) as pool:
+            job, made, base, out = None, 0.0, 0, 0          # job = (tip, header, txs, prefix, key); out = pieces handed out
+            while self.running and self.mining:
+                if job is None or self.chain.tip != job[0] or time.time() - made >= 1:   # new tip, or a fresh time once a second
+                    with self.lock:
+                        tip = self.chain.tip
+                        last = self.chain.meta[tip].header.time
+                        header, all_txs, key = self._template(address, last)
+                    if self._too_early(header):
+                        continue
+                    job, made = (tip, header, all_txs, header.serialize()[:-8], key), time.time()
+                    base = random.getrandbits(48)
+                while out < n:
+                    pool.apply_async(_search_fast, (job[3], job[1].target, job[4], base, threads),
+                                     callback=lambda r, j=job: done.put((j, r)),
+                                     error_callback=lambda e: done.put((None, e)))
+                    base, out = base + (1 << 40), out + 1
+                try:
+                    j, r = done.get(timeout=1)
+                except queue.Empty:
+                    if time.time() - quiet < FAST_START_WAIT:
+                        continue
+                    j, r = None, TimeoutError(f"no answer from the mining process in {FAST_START_WAIT} seconds")
+                out -= 1
+                quiet = time.time()
+                if j is None:
+                    self.fast_error = str(r) or r.__class__.__name__
+                    log.warning("fast mining could not start (%s); mining in light mode instead", self.fast_error)
+                    self.fast = 0
+                    pool.terminate()
+                    break                                     # out of the pool, then on in light mode below
+                self.hashes += r[2]
+                self.last_hash = r[1]
+                if time.time() - noted[0] >= 120:             # a speed line in the log every two minutes
+                    log.info("mining at %.0f H/s", (self.hashes - noted[1]) / (time.time() - noted[0]))
+                    noted = [time.time(), self.hashes]
+                if r[0] is not None and self.chain.tip == j[0]:
+                    self._mined(Block(replace(j[1], nonce=r[0]), j[2]))
+                    job = None
+        self.fast = 0
+        if self.fast_error and self.running and self.mining:   # the table did not fit: carry on the old way
+            return self._mine_loop() if n <= 1 else self._mine_loop_procs(n)
+
+    def start(self, mining: bool = False, procs: int = 1, fast: int = 0) -> "Node":
         self._serving = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         threading.Thread(target=self._sync_loop, daemon=True).start()
         if mining:
-            self.set_mining(True, procs)
+            self.set_mining(True, procs, fast)
         return self
 
-    def set_mining(self, on: bool, procs: int = 1) -> None:
-        """Start or stop mining while the node runs. A stopping miner finishes its current round."""
+    def set_mining(self, on: bool, procs: int = 1, fast: int = 0) -> None:
+        """Start or stop mining while the node runs. A stopping miner finishes its current round.
+        fast > 0 asks for fast mode with that many threads per process (about 2.3 GB of memory);
+        it is never remembered anywhere, so a restart always comes back in light mode."""
         self.mining = on
+        if not on:
+            self.fast = 0
         if on and not (self._miner and self._miner.is_alive()):
-            target, args = (self._mine_loop, ()) if procs <= 1 else (self._mine_loop_procs, (procs,))
+            if fast > 0:
+                target, args = self._mine_loop_fast, (max(1, procs), fast)
+            else:
+                target, args = (self._mine_loop, ()) if procs <= 1 else (self._mine_loop_procs, (procs,))
             self._miner = threading.Thread(target=target, args=args, daemon=True)
             self._miner.start()
 

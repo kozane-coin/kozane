@@ -1,6 +1,6 @@
 """Command line.
 
-  python -m kozane node [--net test] [--port 9333] [--peer HOST:PORT ...] [--datadir DIR] [--mine [--threads N]] [--bot]
+  python -m kozane node [--net test] [--port 9333] [--peer HOST:PORT ...] [--datadir DIR] [--mine [--threads N] [--fast T]] [--bot]
   python -m kozane info    [--rpc 127.0.0.1:9333]
   python -m kozane balance [kz1...] [--rpc ...]
   python -m kozane send kz1... AMOUNT [--rpc ...]
@@ -46,6 +46,8 @@ def main(argv=None) -> None:
     ap.add_argument("--datadir")
     ap.add_argument("--mine", action="store_true")
     ap.add_argument("--threads", type=int, default=1, help="number of mining processes (~256 MB each)")
+    ap.add_argument("--fast", type=int, default=int(os.environ.get("KOZANE_FAST_THREADS", "0")),
+                    help="mine in fast mode with this many threads per process (~2.3 GB each, same hashes, several times faster)")
     ap.add_argument("--depth", type=int, default=100)
     ap.add_argument("--bot", action="store_true", help="test networks: random payments and mining")
     ap.add_argument("--encrypt", action="store_true", help="encrypt the wallet with a passphrase (always on main)")
@@ -62,7 +64,7 @@ def main(argv=None) -> None:
                         passphrase=_passphrase(a, Path(datadir) / "node.wallet.json"))
         except WalletError as e:
             raise SystemExit(f"error: {e}")
-        node.start(mining=a.mine, procs=a.threads)
+        node.start(mining=a.mine, procs=a.threads, fast=a.fast)
         if a.bot:
             from .bot import start as start_bot
             start_bot(node)

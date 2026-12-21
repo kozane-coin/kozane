@@ -3,12 +3,16 @@ import json
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
 from kozane import node as node_mod
 from kozane.chain import COIN, Block, mine
 from kozane.node import Node
+
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def wait(cond, timeout=120):
@@ -377,3 +381,79 @@ def test_a_longer_branch_pushed_from_a_home_node_takes_over(tmp_path):
     finally:
         server.stop()
         home.server.server_close()
+
+
+def test_fast_mode_gives_the_same_hashes_as_light_mode():
+    """Fast mode only changes how a hash is computed, never its value: the chain cannot tell the two apart."""
+    from kozane import randomx
+    key, data = b"\x07" * 32, b"the same hash in both modes"
+    try:
+        vms = randomx.fast_vms(key, 2)
+    except MemoryError:
+        pytest.skip("not enough memory for the 2 GB dataset")
+    assert randomx.fast_hash(vms[0], data) == randomx.hash(key, data)
+    assert randomx.fast_hash(vms[1], data) == randomx.hash(key, data)
+
+
+def test_fast_mode_mines_blocks_another_node_accepts(tmp_path):
+    """A block found in fast mode passes every check on a node running in light mode."""
+    from kozane import randomx
+    try:
+        randomx.fast_vms(b"\x07" * 32, 1)
+    except MemoryError:
+        pytest.skip("not enough memory for the 2 GB dataset")
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1")
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1", peers=[f"127.0.0.1:{a.port}"]).start()
+    a.start()
+    try:
+        a.set_mining(True, 1, fast=2)                      # one process, two threads, one shared dataset
+        assert wait(lambda: a.chain.height >= 2, timeout=300)
+        assert a.fast == 2 and not a.fast_error
+        assert wait(lambda: b.chain.tip == a.chain.tip, timeout=120)    # the light-mode node took them
+        a.set_mining(False)
+        assert a.fast == 0
+    finally:
+        for n in (a, b):
+            n.stop()
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "fork"), reason="needs POSIX address-space limits")
+def test_fast_mode_falls_back_to_light_when_the_table_does_not_fit(tmp_path):
+    """Too little memory must not stop mining: it carries on in light mode and says why.
+    Run in a child with the address space capped below the 2 GB table, so the mining process
+    (which is spawned and would not see a patched function) really fails to allocate it."""
+    import subprocess
+    import sys
+    script = f"""
+import resource, sys, time
+resource.setrlimit(resource.RLIMIT_AS, (1_500_000_000, 1_500_000_000))   # less than the 2 GB table
+sys.path.insert(0, {str(ROOT)!r})
+from kozane.node import Node
+a = Node("regtest", {str(tmp_path / "a")!r}, host="127.0.0.1").start()
+a.set_mining(True, 1, fast=2)
+for _ in range(600):
+    if a.fast_error and a.chain.height >= 1:
+        break
+    time.sleep(0.2)
+print("ERROR:", a.fast_error, "| FAST:", a.fast, "| HEIGHT:", a.chain.height, "| MINING:", a.mining)
+a.stop()
+"""
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300)
+    out = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-400:]
+    assert "ERROR:" in out, out
+    assert "| FAST: 0 " in out, out                     # it stopped asking for fast mode
+    assert "| MINING: True" in out, out                 # but it is still mining
+    assert "HEIGHT: 0" not in out, out                  # in light mode, and finding blocks
+
+
+def test_light_mode_is_not_touched_by_the_fast_option(tmp_path):
+    """Without fast, mining takes exactly the arrangement it took before: the way back is the known-good one."""
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start()
+    try:
+        a.set_mining(True, 1)
+        assert a.fast == 0 and not a.fast_error
+        assert a._miner.name and a._miner.is_alive()
+        assert wait(lambda: a.chain.height >= 1)
+        a.set_mining(False)
+    finally:
+        a.stop()

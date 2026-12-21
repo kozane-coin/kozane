@@ -16,7 +16,7 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.1.0"
 LAUNCH_UTC = "2026-12-12T09:00:00Z"            # mainnet start (18:00 JST)
 X_URL = "https://x.com/kozane_coin"
 SITE_URL = "https://kozane.org/#download"
@@ -32,7 +32,9 @@ UI = BASE / "ui" if FROZEN else BASE / "app" / "ui"
 # Tell the kozane package where the native libraries are, before importing it (worker processes inherit this).
 # On Linux there is no such folder: the libraries sit in .venv next to the kozane package, where it looks by itself.
 _RX = NATIVE / ("librandomx.dylib" if MAC else "randomx.dll")
-if _RX.exists():
+# Never on Linux outside a frozen build: dist/win-native there holds the files of the *Windows* build, and
+# handing them to a Linux process (a mining worker inherits these) makes it fail to load the libraries at all.
+if _RX.exists() and not (LINUX and not FROZEN):
     os.environ.setdefault("KOZANE_RANDOMX_LIB", str(_RX))
     os.environ.setdefault("OQS_INSTALL_PATH", str(NATIVE))
 if not FROZEN:
@@ -312,6 +314,7 @@ class Api:
             "coin": COIN, "spendable": summary["spendable"], "immature": summary["immature"],
             "pending_out": summary["pending_out"], "pending_in": summary["pending_in"],
             "found": self._found, "mined_total": self._mined_total,
+            "fast": n.fast, "fast_error": n.fast_error,
             "history": self._hist, "blocks": n.recent_blocks(40), "latest": self._latest,
             "app_version": APP_VERSION, "last_hash": n.last_hash if n.mining else "",
             "before_launch": n.mining and n.before_launch,
@@ -320,15 +323,17 @@ class Api:
             "unreachable": connected == 0 and now - getattr(self, "_started", now) > UNREACHABLE_AFTER,
         }
 
-    def set_mining(self, on: bool, cores: int) -> dict:
+    def set_mining(self, on: bool, cores: int, fast: bool = False) -> dict:
+        """fast: one mining process whose `cores` threads share a 2 GB RandomX table. Asked for anew every
+        time the app runs and never saved, so restarting the app always comes back in normal mode."""
         if not self._node:
             return {"error": "stopped"}
         cores = max(1, min(int(cores), os.cpu_count() or 1))
-        self._s["cores"] = cores
+        self._s["cores"] = cores               # the number of CPUs is remembered; the fast switch is not
         self._save()
         if on and self._node._miner and self._node._miner.is_alive():
             return {"error": "busy"}           # previous round still finishing; the screen retries
-        self._node.set_mining(bool(on), cores)
+        self._node.set_mining(bool(on), 1 if fast else cores, cores if fast else 0)
         return {"mining": self._node.mining}
 
     def send(self, to: str, amount: str) -> dict:

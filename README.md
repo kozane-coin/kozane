@@ -79,6 +79,21 @@ python3 -m kozane send kz1... 1.5 --net test           # send coins
 
 The main network (`--net main`) started on 12 December 2026, 18:00 JST; news is posted on X at [@kozane_coin](https://x.com/kozane_coin).
 
+### Fast mining mode (1.1.0)
+
+The mining screen has a "Fast mode" switch. It keeps the whole mining table (about 2 GB) in memory, which on many machines makes mining several times faster, up to about ten times.
+
+- The blocks it finds and every hash value are exactly the same as in normal mode. Nothing records which mode was used, and the choice has no part in network consensus.
+- It uses about 2.5 GB more memory. On a machine with less than 3 GB free it will be slow or will not work.
+- The app **always starts in normal mode**; the choice is never saved. If anything goes wrong, restart the app. Your balance and wallet are not affected.
+- If the memory cannot be allocated, mining simply carries on in normal mode.
+
+From the command line, pass the number of threads to `--fast`.
+
+```
+python3 -m kozane node --net main --mine --threads 1 --fast 4   # fast mode, one process with four threads
+```
+
 <!-- notes:start -->
 ## Acknowledgements
 
@@ -141,6 +156,7 @@ The main problems found in the test, in the reviews and in operation since the l
 | Blocks mined where nobody can reach the node (a home connection) could fail to reach other nodes at all | A node now also sends the earlier block its peer is missing (1.0.4) |
 | The app's count of blocks found stopped at 200, and went down when a payment arrived | It now counts every block that wallet mined (1.0.4) |
 | On the mainnet the app never showed the notice that a new version is out | It now asks the network it is on (1.0.4) |
+| The app's starting screen gave no sign that anything was happening | It now shows that it is working (1.1.0) |
 
 ## Known limitations
 

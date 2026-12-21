@@ -194,6 +194,22 @@ tr:hover td { background: #fcfcfd; }
 .pill.ok { background: var(--good-soft); color: #027a48; }
 .pill.wait { background: var(--warn-soft); color: var(--warn); }
 
+/* ---------- fast-mode switch ---------- */
+.fastrow { margin-top: 10px; }
+.fastrow > span:first-child { flex: 1; }
+.switch { width: 38px; height: 22px; border-radius: 11px; border: 1px solid var(--line); background: #eaecf0; padding: 0;
+          cursor: pointer; transition: background .18s; flex: none; }
+.switch i { display: block; width: 16px; height: 16px; margin: 2px; border-radius: 50%; background: #fff;
+            box-shadow: 0 1px 2px rgba(16,24,40,.18); transition: transform .18s; }
+.switch.on { background: var(--primary); border-color: var(--primary); }
+.switch.on i { transform: translateX(16px); }
+.switch:disabled { opacity: .5; cursor: default; }
+
+/* ---------- the starting screen keeps moving ---------- */
+.loadbar { width: 180px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin: 16px auto 0; }
+.loadbar i { display: block; width: 40%; height: 100%; border-radius: 2px; background: var(--primary); animation: slide 1.25s ease-in-out infinite; }
+@keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+
 /* ---------- modal ---------- */
 .scrim { position: fixed; inset: 0; background: rgba(16,24,40,.45); display: none; align-items: center; justify-content: center; z-index: 30; padding: 24px; }
 .scrim.on { display: flex; animation: fade .15s; }
@@ -408,7 +424,10 @@ tr:hover td { background: #fcfcfd; }
 </section>
 
 <!-- loading -->
-<section class="screen center" id="s-loading"><div class="dim" data-t="loading"></div></section>
+<section class="screen center" id="s-loading"><div style="text-align:center">
+  <div class="dim" data-t="loading"></div>
+  <div class="loadbar"><i></i></div>
+</div></section>
 
 <!-- home -->
 <section class="screen" id="s-home">
@@ -441,6 +460,9 @@ tr:hover td { background: #fcfcfd; }
         <button class="power" id="power"><svg><use href="#i-power"/></svg><span></span></button>
       </div>
       <div class="cores"><span>CPU</span><input type="range" id="cores" min="1" max="8" value="2"><span class="mono" id="coresTxt"></span></div>
+      <div class="cores fastrow"><span data-t="fast.label"></span>
+        <button class="switch" id="fastSw" role="switch" aria-checked="false"><i></i></button>
+        <span class="mono" id="fastTxt"></span></div>
       <svg class="spark" id="spark" viewBox="0 0 300 40" preserveAspectRatio="none"><polyline fill="none" stroke="url(#lg)" stroke-width="1.6" points=""/></svg>
       <div class="hashfeed" id="hashfeed"></div>
       <div class="mstats">
@@ -514,6 +536,14 @@ tr:hover td { background: #fcfcfd; }
   <div class="count"><div><b id="cd-d">0</b><small data-t="d"></small></div><div><b id="cd-h">0</b><small data-t="hh"></small></div><div><b id="cd-m">0</b><small data-t="mm"></small></div><div><b id="cd-s">0</b><small data-t="ss"></small></div></div>
   <p class="lead" style="font-size:13px"><span data-t="wait.x1"></span> <a class="link" href="#" id="xlink">@kozane_coin</a> <span data-t="wait.x2"></span><br><span data-t="wait.after"></span></p>
   <button class="btn primary block" data-close data-t="wait.back"></button>
+</div></div>
+
+<!-- fast mode -->
+<div class="scrim" id="m-fast"><div class="card modal">
+  <h2 data-t="fast.h"></h2>
+  <p class="lead" data-t="fast.d"></p>
+  <p class="lead" data-t="fast.d2"></p>
+  <div class="row end"><button class="btn ghost" data-close data-t="back"></button><button class="btn primary" id="fastGo" data-t="fast.go"></button></div>
 </div></div>
 
 <!-- settings -->

@@ -63,6 +63,7 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 | Checkpoints | Each release embeds `(height, block ID)` pairs. Any other block at that height is rejected (51% attack protection) |
 | Merkle root | Tree of transaction hashes including signatures (leaves and inner nodes use different prefixes) |
 | PoW function | RandomX v2 (2.0.1). Standard configuration except the salt, changed to `"KOZANE-RandomX\x01"`. Test vectors: key `"test key 000"`, input `"This is a test"` → `26fafcfc…de68f9c7`; key `"KOZANE-RandomX-genesis-key"`, input 32 zero bytes → `181425d8…195214cc` (full values in `tests/test_hardening.py`) |
+| Mining modes | Light mode (the default, about 256 MB) recomputes each dataset item as it is needed. Fast mode keeps the whole 2 GB dataset in memory (`RANDOMX_FLAG_FULL_MEM`), needs about 2.3 GB while it is being built, and is several times faster, up to about ten times. **Both produce exactly the same hash values**, so the choice is local to a miner and is not part of consensus. The desktop app starts in light mode every time and never stores the choice; if the dataset cannot be allocated, mining carries on in light mode |
 | RandomX key | For a block at height h: the first 32 bytes of the ID of the block at height `(h-64)//2048*2048` (RandomX accepts keys of at most 60 bytes). If that is 0 or less, the fixed value `"KOZANE-RandomX-genesis-key"` |
 
 ## 4-2. Network and node
@@ -81,7 +82,7 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 | Mempool | In addition to consensus rules, only accepts transactions paying at least 1 ito per byte (node policy). When building a block, a transaction that does not fit is skipped together with everything that spends it |
 | Wallet | One composite key per node (`node.wallet.json`). With a passphrase it is encrypted with scrypt (N=2^17, r=8, p=1) + AES-256-GCM; the KDF parameters and salt are bound to the ciphertext as AAD, and only the parameter sets this software has written (N=2^15 or 2^17, r=8, p=1) are accepted when reading. Required on main, optional on test/regtest with `--encrypt`. The passphrase comes from a prompt or the `KOZANE_PASSPHRASE` environment variable |
 
-## 5. Verified properties (76 tests)
+## 5. Verified properties (80 tests)
 
 - Breaking the signature of any one scheme makes the whole signature invalid.
 - An attacker holding the secret keys of 3 of the 4 schemes still cannot forge.
@@ -89,6 +90,7 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 - A genesis block with outputs (a premine) is rejected.
 - Double spends, excessive outputs, spending others' outputs, rewritten outputs and immature coinbase spends are rejected.
 - The RandomX key switches as specified, and blocks mined with an old key are rejected.
+- Fast mode and light mode produce the same hash for the same input, and a block found in fast mode is accepted by a node running in light mode. If the dataset cannot be allocated, mining falls back to light mode and carries on.
 - Insufficient PoW, wrong difficulty, invalid timestamps and wrong merkle roots are rejected.
 - The same address can sign and send any number of times.
 - Several inputs of one address need only one signature; misuse of empty witnesses and repeated signatures are rejected.
@@ -108,7 +110,6 @@ Done: SLH-DSA, RandomX v2, P2P, mempool and storage (minimal), witness size redu
 
 1. **Future reimplementation.** KOZANE launches as Python. If usage grows, a reimplementation in another language will be considered; it must match this SPEC and the tests exactly.
 2. **Wallet.** Seed-based key derivation and multiple addresses. Currently one key per node.
-3. **Faster mining.** RandomX fast mode (2 GB dataset) is not used. Light mode runs in several processes instead.
 4. **Node scale.** Full blocks stay on disk, but the UTXO set and per-block summaries are kept in memory. Every branch switch recomputes the UTXO set from genesis (signatures skipped).
    Not enough for exchanges or large numbers of users.
 5. **Network robustness.** Basic limits exist (section 4-2) but there is no peer scoring or rotation, so eclipse attacks are only mitigated by the seed peers and the limits on learned peers.
