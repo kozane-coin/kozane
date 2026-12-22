@@ -1,5 +1,6 @@
 """Run three local nodes: sync, payments, restart, and rejection of bad data."""
 import json
+import struct
 import time
 import urllib.error
 import urllib.request
@@ -457,3 +458,89 @@ def test_light_mode_is_not_touched_by_the_fast_option(tmp_path):
         a.set_mining(False)
     finally:
         a.stop()
+
+
+def _watch_requests(monkeypatch):
+    """Record every path a node asks a peer for, and keep the real request."""
+    asked, real = [], node_mod._get
+    monkeypatch.setattr(node_mod, "_get", lambda peer, path, *rest: (asked.append(path), real(peer, path, *rest))[1])
+    return asked
+
+
+def test_catching_up_fetches_blocks_a_page_at_a_time(tmp_path, monkeypatch):
+    """Catching up used to cost one HTTP request per block, which is what made a fresh install slow:
+    the chain is only a couple of megabytes, but the round trips took minutes. A page of blocks now
+    comes in a single request, so the whole catch-up takes fewer requests than it has blocks."""
+    monkeypatch.setattr(node_mod, "IDS_PER_REQUEST", 10)           # pages of 10 stand for the real 500
+    monkeypatch.setattr(node_mod, "BLOCKS_PER_REQUEST", 10)
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start()
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1")
+    asked = _watch_requests(monkeypatch)
+    try:
+        _mine_on(a, 40)
+        b.sync(f"127.0.0.1:{a.port}")
+        assert b.chain.tip == a.chain.tip
+        assert b.chain.utxo == a.chain.utxo
+        assert [p for p in asked if p.startswith("/blocks?")]      # it used the page request
+        assert len(asked) < b.chain.height                         # fewer requests than blocks
+    finally:
+        a.stop()
+        b.server.server_close()
+
+
+def test_a_page_of_blocks_is_not_trusted(tmp_path, monkeypatch):
+    """What a peer puts in a page is checked exactly like a singly fetched block. A changed block has a
+    different id, so it is not the block that was asked for and is dropped; a block that was not asked
+    for at all is dropped too. The node still ends up with the right chain, from the real blocks."""
+    monkeypatch.setattr(node_mod, "IDS_PER_REQUEST", 10)
+    monkeypatch.setattr(node_mod, "BLOCKS_PER_REQUEST", 10)
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start()
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1")
+    c = Node("regtest", tmp_path / "c", host="127.0.0.1")          # a chain of its own, to smuggle a block from
+    try:
+        _mine_on(a, 40)
+        intruder = _mine_on(c, 1)[0]                               # valid, but b never asked for it
+        smuggled = struct.pack(">I", len(c.chain.blocks[intruder].serialize())) \
+            + c.chain.blocks[intruder].serialize()
+        real = node_mod._get
+
+        def meddle(peer, path, *rest):
+            data = real(peer, path, *rest)
+            if not path.startswith("/blocks?"):
+                return data
+            (n,) = struct.unpack(">I", data[:4])                   # change one byte of the first block
+            first = bytearray(data[4:4 + n])
+            first[-1] ^= 1
+            return smuggled + data[:4] + bytes(first) + data[4 + n:]
+        monkeypatch.setattr(node_mod, "_get", meddle)
+        b.sync(f"127.0.0.1:{a.port}")
+        assert intruder not in b.chain.blocks                      # the extra block never got in
+        assert b.chain.tip == a.chain.tip                          # and the real chain still arrived whole
+        assert b.chain.utxo == a.chain.utxo
+    finally:
+        a.stop()
+        b.server.server_close()
+        c.server.server_close()
+
+
+def test_peer_without_pages_of_blocks_still_syncs(tmp_path, monkeypatch):
+    """An older node answers 404 to /blocks. Catching up from it must fall back to one block at a time."""
+    monkeypatch.setattr(node_mod, "IDS_PER_REQUEST", 10)
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1").start()
+    b = Node("regtest", tmp_path / "b", host="127.0.0.1")
+    real = node_mod._get
+
+    def old_version(peer, path, *rest):
+        if path.startswith("/blocks?"):
+            raise ValueError("unexpected HTTP status")
+        return real(peer, path, *rest)
+    monkeypatch.setattr(node_mod, "_get", old_version)
+    try:
+        _mine_on(a, 25)
+        peer = f"127.0.0.1:{a.port}"
+        b.sync(peer)
+        assert b.chain.tip == a.chain.tip
+        assert b._fails.get(peer, 0) == 0                          # not treated as a failed sync
+    finally:
+        a.stop()
+        b.server.server_close()

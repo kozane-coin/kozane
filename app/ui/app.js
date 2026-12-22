@@ -134,6 +134,10 @@ function render(s, langOnly = false) {
     if (lastFound !== null && s.found > lastFound) toast(t("m.found", fmt(5000000000, 0)));
     lastFound = s.found;
   }
+  const pct = (s.sync_percent === undefined ? 100 : s.sync_percent) + "%";       // catching up: just how far along, nothing else
+  $("#syncbar").classList.toggle("on", !!s.syncing);
+  $("#syncFill").style.width = pct;
+  $("#syncPct").textContent = pct;
   if (!s.mining) $("#hashfeed").textContent = t(s.syncing ? "m.syncing" : "m.feed");
   else if (s.before_launch) $("#hashfeed").textContent = t("m.prelaunch");
   history(s);

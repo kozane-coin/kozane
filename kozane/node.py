@@ -41,6 +41,8 @@ MIN_FEE_PER_BYTE = 1          # minimum mempool fee (node policy, not a consensu
 MAX_PEERS = 32
 MAX_PEERS_PER_IP = 2          # stops one host from filling the peer list
 IDS_PER_REQUEST = 500
+BLOCKS_PER_REQUEST = 500       # blocks one /blocks answer carries ...
+BLOCKS_BYTES_PER_REQUEST = 4_000_000   # ... or this many bytes, whichever comes first
 MAX_CONNECTIONS = 128         # concurrent HTTP requests served
 MAX_CONNECTIONS_PER_IP = 8    # so one host cannot hold every slot
 HTTP_TIMEOUT = 10             # seconds without any data, for both serving and fetching
@@ -317,6 +319,7 @@ class Node:
         self._good: set[str] = set()                 # peers whose last sync worked: the only ones we tell others
         self._dropped: dict[str, float] = {}         # peer -> time it may be learned again
         self._syncing: set[str] = set()
+        self.best_height = 0                         # the highest chain a peer has told us about (for a progress bar)
         self._no_pool: dict[str, float] = {}         # peer without /mempool -> time to ask it again
         self._bad_txs: dict[tuple[str, bytes], bytes] = {}   # (peer, txid) we refused -> our tip at that time
         self._relay_pool = ThreadPoolExecutor(RELAY_WORKERS)
@@ -508,6 +511,24 @@ class Node:
                 block_id = self.chain.meta[block_id].parent
             return [b.hex() for b in reversed(ids)][:IDS_PER_REQUEST]
 
+    def main_blocks(self, start: int) -> bytes:
+        """The blocks of our best chain from height `start`, as length-prefixed records (as in blocks.dat).
+        A whole chain is only a couple of megabytes, so a node catching up spends its time on round trips,
+        not on bandwidth: one answer here replaces hundreds of /block requests."""
+        with self.lock:
+            ids, block_id = [], self.chain.tip
+            while block_id is not None and self.chain.meta[block_id].height >= start:
+                ids.append(block_id)
+                block_id = self.chain.meta[block_id].parent
+            out, size = [], 0
+            for block_id in list(reversed(ids))[:BLOCKS_PER_REQUEST]:
+                raw = self.chain.blocks[block_id].serialize()
+                if out and size + len(raw) + 4 > BLOCKS_BYTES_PER_REQUEST:
+                    break
+                out.append(struct.pack(">I", len(raw)) + raw)
+                size += len(raw) + 4
+            return b"".join(out)
+
     def sync(self, peer: str) -> None:
         """Fetch the blocks of the peer's best chain that we do not have."""
         with self.lock:
@@ -546,6 +567,8 @@ class Node:
         with self._peer_lock:                      # it answered: reachable from now, not only after a long catch-up
             if peer in self.peers:
                 self._good.add(peer)
+        if isinstance(info.get("height"), int):
+            self.best_height = max(self.best_height, info["height"])   # only for showing progress, never for any decision
         learned = [p for p in info["peers"] if isinstance(p, str)]
         for p in random.sample(learned, min(len(learned), PEERS_PER_RESPONSE)):
             self.add_peer(p)
@@ -573,9 +596,13 @@ class Node:
             # left a node stuck for good when the branches parted between two steps of the walk back.)
             added = 0
             while True:
+                # Many to fetch (a node catching up): ask for them all at once, from the first one we miss.
+                # One or two (the usual case, a new block): a single /block request is cheaper than a page.
+                missing = [b for b in ids if b not in self.chain.blocks]
+                have = self._fetch_blocks(peer, start + ids.index(missing[0]), missing) if len(missing) > 4 else {}
                 for block_id in ids:
                     if block_id not in self.chain.blocks:
-                        block = Block.parse(_get(peer, f"/block/{block_id.hex()}"))
+                        block = have.get(block_id) or Block.parse(_get(peer, f"/block/{block_id.hex()}"))
                         if block.header.id != block_id:
                             return
                         added += self.submit_block(block, relay=False)
@@ -591,6 +618,31 @@ class Node:
                     return
             if info["height"] <= ours:
                 return
+
+    def _fetch_blocks(self, peer: str, start: int, ids: list[bytes]) -> dict:
+        """One request for a whole page of blocks instead of one request per block, which is what made
+        catching up slow (the chain is small; the round trips were not). A peer that does not know the
+        request (an older version) answers 404, and we fall back to fetching them one at a time.
+        Nothing here is trusted: only blocks whose id the walk forward asked for are kept, and each one
+        still goes through submit_block, exactly as a singly fetched one does."""
+        wanted, out, pos = set(ids), {}, 0
+        try:
+            data = _get(peer, f"/blocks?from={start}")
+        except EXPECTED:
+            return {}
+        while pos + 4 <= len(data):
+            (n,) = struct.unpack(">I", data[pos:pos + 4])
+            pos += 4
+            if n > MAX_BODY or pos + n > len(data):
+                break                                  # truncated or nonsense: use what we got
+            try:
+                block = Block.parse(data[pos:pos + n])
+                if block.header.id in wanted:
+                    out[block.header.id] = block
+            except EXPECTED:
+                pass
+            pos += n
+        return out
 
     def _sync_txs(self, peer: str, info: dict, deadline: float) -> None:
         """Fetch the waiting transactions the peer has and we do not. Transactions are pushed only to
@@ -976,6 +1028,9 @@ def _handler(node: Node):
                     return self._reply(200, node.info())
                 if path == "/ids":
                     return self._reply(200, node.main_ids(int(query.removeprefix("from="))))
+                if path == "/blocks":
+                    return self._reply(200, node.main_blocks(int(query.removeprefix("from="))),
+                                       "application/octet-stream")
                 if path == "/mempool":
                     return self._reply(200, node.pool_ids())
                 if path.startswith("/tx/"):

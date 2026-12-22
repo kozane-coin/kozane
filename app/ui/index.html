@@ -273,6 +273,11 @@ tr:hover td { background: #fcfcfd; }
 .hashfeed { font-family: var(--mono); font-size: 11.5px; color: var(--faint); margin-top: 8px; height: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .minecard.on .hashfeed { color: #9a5a05; }
 .minecard.on .hashfeed b { color: var(--brand); }
+.syncbar { display: none; align-items: center; gap: 8px; margin-top: 8px; }
+.syncbar.on { display: flex; }
+.syncbar .track { flex: 1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.syncbar .track i { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--primary); transition: width .4s linear; }
+.syncbar span { font-family: var(--mono); font-size: 11.5px; color: var(--faint); min-width: 38px; text-align: right; }
 
 /* demo helper (mock only) */
 #demo { position: fixed; right: 14px; bottom: 10px; opacity: .6; z-index: 70; font-size: 11px; color: var(--faint); display: flex; gap: 6px; align-items: center; }
@@ -465,6 +470,7 @@ tr:hover td { background: #fcfcfd; }
         <span class="mono" id="fastTxt"></span></div>
       <svg class="spark" id="spark" viewBox="0 0 300 40" preserveAspectRatio="none"><polyline fill="none" stroke="url(#lg)" stroke-width="1.6" points=""/></svg>
       <div class="hashfeed" id="hashfeed"></div>
+      <div class="syncbar" id="syncbar"><div class="track"><i id="syncFill"></i></div><span id="syncPct">0%</span></div>
       <div class="mstats">
         <div class="stat"><div class="label" data-t="speed"></div><div class="v"><span id="hr">0</span><small id="hrUnit">H/s</small></div></div>
         <div class="stat"><div class="label" data-t="found"></div><div class="v" id="found">0</div></div>

@@ -16,7 +16,7 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 LAUNCH_UTC = "2026-12-12T09:00:00Z"            # mainnet start (18:00 JST)
 X_URL = "https://x.com/kozane_coin"
 SITE_URL = "https://kozane.org/#download"
@@ -249,6 +249,13 @@ class Api:
             c["done"] = True
         return rush
 
+    def _sync_percent(self, height: int) -> int:
+        """How far along catching up is, 0-100, for the progress bar. The highest chain a peer has
+        mentioned is only ever used for this bar, never for any decision, so a peer that lies about it
+        can make the bar wrong and nothing else."""
+        best = max(getattr(self._node, "best_height", 0), height)
+        return 100 if best <= 0 else max(0, min(100, round(height * 100 / best)))
+
     def import_wallet(self) -> dict:
         import webview
         from kozane import wallet
@@ -319,6 +326,7 @@ class Api:
             "app_version": APP_VERSION, "last_hash": n.last_hash if n.mining else "",
             "before_launch": n.mining and n.before_launch,
             "syncing": self._catching_up(info["height"], now),
+            "sync_percent": self._sync_percent(info["height"]),
             # nobody reachable for a while: on testnet the servers are down or the test period is over
             "unreachable": connected == 0 and now - getattr(self, "_started", now) > UNREACHABLE_AFTER,
         }

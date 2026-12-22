@@ -157,6 +157,7 @@ The main problems found in the test, in the reviews and in operation since the l
 | The app's count of blocks found stopped at 200, and went down when a payment arrived | It now counts every block that wallet mined (1.0.4) |
 | On the mainnet the app never showed the notice that a new version is out | It now asks the network it is on (1.0.4) |
 | The app's starting screen gave no sign that anything was happening | It now shows that it is working (1.1.0) |
+| A new installation took several minutes to fetch the chain, because every block was asked for in its own request | Blocks now come a page at a time, and the screen shows how far along it is (1.1.1) |
 
 ## Known limitations
 
