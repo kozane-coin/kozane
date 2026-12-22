@@ -208,6 +208,8 @@ tr:hover td { background: #fcfcfd; }
 /* ---------- the starting screen keeps moving ---------- */
 .loadbar { width: 180px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin: 16px auto 0; }
 .loadbar i { display: block; width: 40%; height: 100%; border-radius: 2px; background: var(--primary); animation: slide 1.25s ease-in-out infinite; }
+.loadbar.pct i { width: 0; animation: none; transition: width .4s linear; }
+.loadpct { font-family: var(--mono); font-size: 12px; color: var(--faint); margin-top: 8px; }
 @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
 
 /* ---------- modal ---------- */
@@ -431,7 +433,8 @@ tr:hover td { background: #fcfcfd; }
 <!-- loading -->
 <section class="screen center" id="s-loading"><div style="text-align:center">
   <div class="dim" data-t="loading"></div>
-  <div class="loadbar"><i></i></div>
+  <div class="loadbar"><i id="loadFill"></i></div>
+  <div class="loadpct" id="loadPct">0%</div>
 </div></section>
 
 <!-- home -->

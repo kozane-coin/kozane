@@ -544,3 +544,20 @@ def test_peer_without_pages_of_blocks_still_syncs(tmp_path, monkeypatch):
     finally:
         a.stop()
         b.server.server_close()
+
+
+def test_restart_reports_how_far_reading_the_blocks_is(tmp_path):
+    """The app's starting screen shows a percentage: the node says how far it is while it reads blocks.dat."""
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1")
+    _mine_on(a, 40)
+    tip, utxo = a.chain.tip, dict(a.chain.utxo)
+    a.server.server_close()
+    seen = []
+    again = Node("regtest", tmp_path / "a", host="127.0.0.1", on_load=seen.append)
+    try:
+        assert again.chain.tip == tip and again.chain.utxo == utxo
+        assert seen and seen == sorted(seen)                       # it only ever goes forward
+        assert seen[0] == 0 and 0.5 < seen[-1] <= 1
+    finally:
+        again.server.server_close()
+

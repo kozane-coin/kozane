@@ -16,7 +16,7 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 LAUNCH_UTC = "2026-12-12T09:00:00Z"            # mainnet start (18:00 JST)
 X_URL = "https://x.com/kozane_coin"
 SITE_URL = "https://kozane.org/#download"
@@ -104,6 +104,7 @@ class Api:
         self._s.setdefault("agreed", {})
         self._node = None
         self._window = None
+        self._load_pct = 0         # how far reading blocks.dat is while the node starts, 0-100
         self._hr = (0.0, 0)          # (time, hashes) of the last poll, for the hashrate
         self._hashrate = 0.0
         self._hist_key = None
@@ -215,17 +216,23 @@ class Api:
     def unlock(self, password: str) -> dict:
         return self._start(password or None)
 
+    def load_progress(self) -> int:
+        """0-100 while the node is starting (reading its blocks back). The starting screen asks for it."""
+        return self._load_pct
+
     def _start(self, passphrase: str | None) -> dict:
         from kozane.__main__ import DEFAULT_PORT, SEEDS
         from kozane.node import Node
         from kozane.wallet import WalletError
         if self._node:
             return {"address": self._node.info()["address"]}
+        self._load_pct = 0
         server = self._s.get("mode") == "server"
         try:
             self._dir().mkdir(parents=True, exist_ok=True)
             self._node = Node(self._net, self._dir(), DEFAULT_PORT[self._net] if server else 0, SEEDS[self._net],
-                             host="0.0.0.0" if server else "127.0.0.1", passphrase=passphrase, announce=server)
+                             host="0.0.0.0" if server else "127.0.0.1", passphrase=passphrase, announce=server,
+                             on_load=lambda f: setattr(self, "_load_pct", max(0, min(100, int(f * 100)))))
             self._started = time.time()
             self._catchup = {"done": False, "seen": False, "hist": []}
         except WalletError:

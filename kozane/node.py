@@ -112,6 +112,18 @@ class FileBlocks:
                 f.truncate(pos)
             self._end = pos
 
+    def count(self) -> int:
+        """How many complete records the file holds (reads only the lengths)."""
+        n, pos, size = 0, 0, self.path.stat().st_size
+        with open(self.path, "rb") as f:
+            while pos + 4 <= size:
+                f.seek(pos)
+                (length,) = struct.unpack(">I", f.read(4))
+                if pos + 4 + length > size:
+                    break
+                n, pos = n + 1, pos + 4 + length
+        return n
+
     def __setitem__(self, block_id: bytes, block: Block) -> None:
         with self._lock:
             if self._loading:
@@ -298,8 +310,10 @@ class _Server(ThreadingHTTPServer):
 
 class Node:
     def __init__(self, net: str = "regtest", datadir: str | Path = ".kozane", port: int = 0,
-                 peers=(), host: str = "0.0.0.0", passphrase: str | None = None, announce: bool = True):
+                 peers=(), host: str = "0.0.0.0", passphrase: str | None = None, announce: bool = True,
+                 on_load=None):
         self.net, self.params = net, NETWORKS[net]
+        self._on_load = on_load                      # called with 0.0-1.0 while blocks.dat is read (for a progress bar)
         # announce=False (home connection): never tell peers our port, so our address is not passed around
         self.announce = announce
         self.hashes = 0                              # hashes tried by our miner (for the hashrate display)
@@ -355,7 +369,14 @@ class Node:
 
     def _load_blocks(self) -> None:
         store = self.chain.blocks
-        for offset, n, raw in store.records():      # one block at a time: the file is never all in memory
+        # For the progress bar: blocks at or below the newest checkpoint cost almost nothing (no RandomX hash),
+        # the ones above it cost a hash each, so they are weighed 1 to 100.
+        total = store.count() if self._on_load else 0
+        cheap = max((c[0] for c in self.params.checkpoints), default=-1) + 1
+        work = lambda i: min(i, cheap) + 100 * max(0, i - cheap)   # noqa: E731
+        for i, (offset, n, raw) in enumerate(store.records()):      # one block at a time: the file is never all in memory
+            if self._on_load and i % 16 == 0:
+                self._on_load(work(i) / max(1, work(total)))
             block = Block.parse(raw)
             if block.header.id in store:
                 continue

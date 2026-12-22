@@ -198,6 +198,52 @@ def test_checkpoint_mismatch_rejected(keys):
     assert chain.add_block(real.blocks[h1])
 
 
+def _no_pow(chain, miner, when, parent="tip"):
+    """A block that is right in every way except that its hash does not meet the target."""
+    good = mine(chain, miner, when=when, parent=parent)
+    nonce = good.header.nonce
+    while pow_hash(replace(good.header, nonce=nonce).serialize()) <= good.header.target:
+        nonce += 1
+    return Block(replace(good.header, nonce=nonce), good.txs)
+
+
+def test_checkpoint_spares_the_hash_only_for_our_own_disk_below_it(keys, monkeypatch):
+    """Reading our own blocks.dat back (verify=False) leaves out the RandomX hash at or below the newest
+    checkpoint, which is what made a node slow to start. Nothing else is let through by it: a block from the
+    network is hashed whatever its height, a block above the checkpoint is hashed even from disk, and a
+    block without proof of work slipped into the file below the checkpoint cannot take the chain over."""
+    import kozane.chain as chain_mod
+    real = new_chain(4, keys[0].address)
+    by_height = {m.height: b for b, m in real.meta.items()}
+    pinned = replace(P, checkpoints=((2, by_height[2]),))
+    hashed, real_hash = [], chain_mod.pow_hash
+    monkeypatch.setattr(chain_mod, "pow_hash", lambda *a: (hashed.append(1), real_hash(*a))[1])
+
+    disk = Chain(pinned, now=lambda: T0 + 10_000_000)             # as when a node starts
+    for h in range(5):
+        disk.add_block(real.blocks[by_height[h]], verify=False)
+    assert len(hashed) == 2                                       # only heights 3 and 4, above the checkpoint
+    assert disk.tip == real.tip and disk.utxo == real.utxo        # and the state is the same
+
+    with pytest.raises(ValidationError, match="proof of work"):  # above the checkpoint: hashed even from disk
+        disk.add_block(_no_pow(disk, keys[1].address, next_time(disk)), verify=False)
+
+    net = Chain(pinned, now=lambda: T0 + 10_000_000)              # from the network: hashed below it too
+    net.add_block(real.blocks[by_height[0]])
+    with pytest.raises(ValidationError, match="proof of work"):
+        net.add_block(_no_pow(net, keys[1].address, T0 + 60))
+
+    forged = Chain(pinned, now=lambda: T0 + 10_000_000)           # a file someone has added blocks to
+    forged.add_block(real.blocks[by_height[0]], verify=False)
+    fake1 = _no_pow(forged, keys[1].address, T0 + 60)
+    forged.add_block(fake1, verify=False)                         # taken as a side block, but it leads nowhere:
+    with pytest.raises(ValidationError, match="checkpoint"):      # its branch cannot pass the checkpoint
+        forged.add_block(_no_pow(forged, keys[1].address, T0 + 120, parent=fake1.header.id), verify=False)
+    for h in range(1, 5):
+        forged.add_block(real.blocks[by_height[h]], verify=False)
+    assert forged.tip == real.tip and forged.utxo == real.utxo    # the real chain is the one it ends up on
+
+
 def test_mainnet_ships_a_checkpoint():
     """A release must not silently lose the mainnet checkpoints."""
     from kozane.chain import NETWORKS

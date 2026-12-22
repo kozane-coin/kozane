@@ -158,6 +158,7 @@ The main problems found in the test, in the reviews and in operation since the l
 | On the mainnet the app never showed the notice that a new version is out | It now asks the network it is on (1.0.4) |
 | The app's starting screen gave no sign that anything was happening | It now shows that it is working (1.1.0) |
 | A new installation took several minutes to fetch the chain, because every block was asked for in its own request | Blocks now come a page at a time, and the screen shows how far along it is (1.1.1) |
+| Starting the app took minutes once the chain had grown, because every stored block was hashed again | Stored blocks at or below the newest checkpoint are no longer hashed again, and the starting screen shows a percentage (1.1.2) |
 
 ## Known limitations
 

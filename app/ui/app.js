@@ -74,7 +74,11 @@ $("#backupBtn").onclick = $("#backup2").onclick = async () => { const r = await 
 $("#toHome").onclick = () => { go("s-home"); poll(); };
 async function startNode(fn) {
   go("s-loading");
+  const bar = $("#s-loading .loadbar"), showLoad = n => { $("#loadFill").style.width = n + "%"; $("#loadPct").textContent = n + "%"; };
+  bar.classList.add("pct"); showLoad(0);
+  const tick = setInterval(async () => { try { showLoad(await B.load_progress()); } catch (e) { /* an older backend: stays at 0% */ } }, 400);
   const r = await fn();
+  clearInterval(tick);
   if (r.error) { go("s-unlock"); $("#unlockErr").textContent = t(r.error === "password" ? "ul.bad" : "e." + r.error); return; }
   $("#unlockErr").textContent = ""; go("s-home"); poll();
 }

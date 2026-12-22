@@ -379,8 +379,9 @@ class Chain:
     def add_block(self, block: Block, verify: bool = True) -> bool:
         """Validate and store. True if it becomes the new tip. 
 
-        verify=False skips only the signature checks. Used only for blocks read back from our own
-        blocks.dat, which we validated when we first received them. PoW and every other rule still run.
+        verify=False is used only for blocks read back from our own blocks.dat, which we validated when we
+        first received them. It skips the signature checks and, at or below the newest checkpoint, the
+        RandomX hash. Every other rule still runs, and above the newest checkpoint the hash does too.
         """
         h, block_id, p = block.header, block.header.id, self.params
         if block_id in self.blocks:
@@ -411,7 +412,13 @@ class Chain:
         height = 0 if parent is None else self.meta[parent].height + 1
         if dict(p.checkpoints).get(height, block_id) != block_id:
             raise ValidationError("checkpoint mismatch")
-        if pow_hash(h.serialize(), self.pow_key(parent)) > h.target:     # checked even for our own disk
+        # The RandomX hash is by far the slowest check (it was all of a node's start-up time), so it is left out
+        # in exactly one case: a block read back from our own blocks.dat (verify=False) at or below the newest
+        # checkpoint. We checked its proof of work when we first received it, and the checkpoint pins the chain
+        # up to there by block id, so nothing below it can be swapped. Every block from the network, and every
+        # block above the newest checkpoint even from our own disk, is hashed as before.
+        from_disk_below_checkpoint = not verify and height <= max((c[0] for c in p.checkpoints), default=-1)
+        if not from_disk_below_checkpoint and pow_hash(h.serialize(), self.pow_key(parent)) > h.target:
             raise ValidationError("insufficient proof of work")
         if h.merkle != merkle_root(block.txs):
             raise ValidationError("bad merkle root or block size")
