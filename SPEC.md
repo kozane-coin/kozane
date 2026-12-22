@@ -82,7 +82,7 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 | Mempool | In addition to consensus rules, only accepts transactions paying at least 1 ito per byte (node policy). When building a block, a transaction that does not fit is skipped together with everything that spends it |
 | Wallet | One composite key per node (`node.wallet.json`). With a passphrase it is encrypted with scrypt (N=2^17, r=8, p=1) + AES-256-GCM; the KDF parameters and salt are bound to the ciphertext as AAD, and only the parameter sets this software has written (N=2^15 or 2^17, r=8, p=1) are accepted when reading. Required on main, optional on test/regtest with `--encrypt`. The passphrase comes from a prompt or the `KOZANE_PASSPHRASE` environment variable |
 
-## 5. Verified properties (85 tests)
+## 5. Verified properties (87 tests)
 
 - Breaking the signature of any one scheme makes the whole signature invalid.
 - An attacker holding the secret keys of 3 of the 4 schemes still cannot forge.
@@ -97,6 +97,7 @@ Specification of a proof-of-work cryptocurrency that layers four independent sig
 - Blocks that contradict a checkpoint are rejected.
 - Leaving out the hash below the newest checkpoint applies only to blocks read back from the node's own file: a block from the network is hashed at any height, a block above the checkpoint is hashed even from the file, and a block without proof of work added to the file below the checkpoint cannot take the chain over.
 - Fast blocks raise the difficulty. Nodes switch to the branch with more work.
+- A block on a side branch is checked against that branch's own ledger. The ledger is rebuilt from a few remembered recent ones and is identical to a full replay from genesis; a side block spending a coin that exists only on the main branch is rejected.
 - Three nodes sync and a payment reaches all of them. A restarted node returns to the same state.
 - When two miners fork the chain, they converge on the same branch.
 - Malformed blocks and transactions, and transactions with too low a fee, are rejected.

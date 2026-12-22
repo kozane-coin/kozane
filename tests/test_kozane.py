@@ -356,6 +356,44 @@ def test_reorg_to_heavier_branch(keys):
     assert chain.balance(a) == 100 * COIN and chain.balance(b) == 100 * COIN
 
 
+def test_side_branch_ledger_is_its_own_whether_remembered_or_replayed(keys):
+    """A block on a side branch is checked against that branch's ledger, not the tip's. The ledger comes from
+    a few remembered ones (so that a fork does not cost a replay from genesis each time), and must be exactly
+    what the full replay gives. A side block that spends a coin existing only on the main branch is refused."""
+    a, b = keys[0], keys[1]
+    chain = new_chain(3, a.address)                              # coinbase_maturity is 2
+    fork_point = chain.tip
+    main1 = mine(chain, a.address, when=next_time(chain))
+    assert chain.add_block(main1)
+    t = chain.blocks[fork_point].header.time
+    side1 = mine(chain, b.address, when=t + 20, parent=fork_point)
+    assert not chain.add_block(side1)
+    pay = build_tx(chain, [a], b.address, COIN, COIN)            # spends from the main branch's ledger...
+    main_only = next(o for o in chain.utxo if o[0] == main1.txs[0].txid)
+
+    remembered = chain._utxo_at(side1.header.id)
+    chain._ledgers.clear()                                       # nothing remembered: the full replay
+    replayed = chain._utxo_at(side1.header.id)
+    assert remembered == replayed
+    assert main_only not in replayed and any(v[0] == b.address for v in replayed.values())
+
+    for forget in (False, True):                                 # the same answer both ways
+        if forget:
+            chain._ledgers.clear()
+        ghost = replace(pay, inputs=(main_only,))                # a coin that exists only on the main branch
+        with pytest.raises(ValidationError):
+            mine(chain, b.address, [ghost], when=t + 40, parent=side1.header.id)
+    side2 = mine(chain, b.address, when=t + 40, parent=side1.header.id)
+    assert chain.add_block(side2)                                # the honest side branch still wins on work
+    assert chain.balance(b.address) == 100 * COIN
+
+
+def test_remembered_ledgers_stay_few(keys):
+    from kozane.chain import LEDGERS_KEPT
+    chain = new_chain(LEDGERS_KEPT + 5, keys[0].address)
+    assert len(chain._ledgers) == LEDGERS_KEPT and chain.tip in chain._ledgers
+
+
 def test_launch_timing_genesis_ahead_of_the_clock():
     """Launch: genesis_time = start + max_future_drift. Nodes may start before the launch (the pinned
     genesis may lie ahead), but no block, not even one with a doctored time, is valid before the start."""

@@ -65,6 +65,8 @@ NETWORKS = {
                                             "e3a5e5ea25d4aad083248843499d90b261f61ca06840b8be4f684b29caa24d40")),
                        (6907, bytes.fromhex("7ab346b872a2750889dbb506aa3fcfb01ef577385690ffc0d7fcf620dba4c663"
                                             "1af5811896ce709d7e9ff526d06ac0892eabe5313a69341bcb3eaac69b597f57")),
+                       (6963, bytes.fromhex("c5996d00ea1c25aa161d0c629867c9271cb76bcd188c826a9d74d0df19afe80e"
+                                            "2fdb2f2cfbc93a57172ed86617bc518fcce28c7ce9c4ff4ca49c9b93877f8a17")),
                    )),
     "test": Params(genesis_message=b"KOZANE testnet 2026-12", genesis_time=1_796_083_200, genesis_nonce=9955,
                    genesis_id=bytes.fromhex("3406e8f5c712751ec28feceeff7425474c1ba63311d7b59a83b2eb28b5e2e44f"
@@ -82,6 +84,7 @@ NETWORKS = {
 }
 
 GENESIS_POW_KEY = b"KOZANE-RandomX-genesis-key"
+LEDGERS_KEPT = 6                 # ledgers of recently accepted blocks kept in memory (see Chain._utxo_at)
 
 
 def pow_hash(header: bytes, key: bytes = GENESIS_POW_KEY) -> int:
@@ -254,6 +257,9 @@ class Chain:
         self.meta: dict[bytes, _Meta] = {}
         self.tip: bytes | None = None
         self.utxo: dict = {}              # (txid, index) -> (address, amount, height, coinbase?)
+        # block id -> the ledger after it, for the last few blocks accepted (tip or not). A ledger is never
+        # changed once it is here (each block gets its own copy), so these can be shared safely.
+        self._ledgers: dict = {}
 
     # ----- queries -----
     @property
@@ -365,15 +371,19 @@ class Chain:
         self._add_outputs(cb, utxo, height)
 
     def _utxo_at(self, block_id: bytes | None) -> dict:
+        """The ledger as it stands after the given block (a copy the caller may change)."""
         if block_id == self.tip:
             return dict(self.utxo)
-        utxo: dict = {}
-        branch = []                         # rare (a block on a side branch): replays that branch from genesis
-        while block_id is not None:
+        # A block on a side branch. Walk back to the nearest block whose ledger we still hold (forks are
+        # shallow, so that is nearly always a step or two) and replay only from there. Without one, replay
+        # from genesis: the same result, only slow (it used to be the only way, 0.1 s and more per side block).
+        branch = []
+        while block_id is not None and block_id not in self._ledgers:
             branch.append(block_id)
             block_id = self.meta[block_id].parent
-        for height, bid in enumerate(reversed(branch)):
-            self._apply(self.blocks[bid], utxo, height, verify=False)   # already validated, skip signatures
+        utxo = dict(self._ledgers[block_id]) if block_id is not None else {}
+        for bid in reversed(branch):
+            self._apply(self.blocks[bid], utxo, self.meta[bid].height, verify=False)   # validated before: no signatures
         return utxo
 
     def add_block(self, block: Block, verify: bool = True) -> bool:
@@ -426,6 +436,9 @@ class Chain:
         self._apply(block, utxo, height, verify)
 
         work = (1 << 256) // (h.target + 1) + (self.meta[parent].work if parent else 0)
+        self._ledgers[block_id] = utxo
+        while len(self._ledgers) > LEDGERS_KEPT:
+            del self._ledgers[next(iter(self._ledgers))]
         self.blocks[block_id] = block
         self.meta[block_id] = _Meta(height, work, parent, h,
                                     tuple(TxSummary(t.txid, t.is_coinbase, t.inputs, t.outputs) for t in block.txs))
