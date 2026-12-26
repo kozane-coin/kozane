@@ -383,6 +383,12 @@ class Node:
             store._loading = (offset, n)
             try:
                 self.chain.add_block(block, verify=False)
+            except ValidationError as e:
+                # A checkpoint added in a later release can refuse a block this file already holds: a side
+                # branch at the checkpoint's height was fine when it arrived and is not part of the chain the
+                # checkpoint pins. Dropping it (and, with it, anything built on it) is the point of the
+                # checkpoint, so skip the record and read on instead of failing to start.
+                log.warning("blocks.dat: block at offset %d was not accepted (%s)", offset, e)
             finally:
                 store._loading = None
         if self.chain.tip is None:              # genesis is deterministic, so every node builds it

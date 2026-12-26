@@ -160,6 +160,7 @@ The main problems found in the test, in the reviews and in operation since the l
 | A new installation took several minutes to fetch the chain, because every block was asked for in its own request | Blocks now come a page at a time, and the screen shows how far along it is (1.1.1) |
 | Starting the app took minutes once the chain had grown, because every stored block was hashed again | Stored blocks at or below the newest checkpoint are no longer hashed again, and the starting screen shows a percentage (1.1.2) |
 | On a computer that had been mining for a long time, starting still took some twenty seconds: every stored block from a branch that lost was replayed from the first block | Such a block is now replayed only from the point where its branch left (1.1.3) |
+| After a release that added a checkpoint, the app or a node could fail to start, because a stored block from a losing branch at that height is refused by the new checkpoint | Such a block is now skipped and start-up goes on (1.1.5) |
 
 ## Known limitations
 

@@ -67,6 +67,8 @@ NETWORKS = {
                                             "1af5811896ce709d7e9ff526d06ac0892eabe5313a69341bcb3eaac69b597f57")),
                        (6963, bytes.fromhex("c5996d00ea1c25aa161d0c629867c9271cb76bcd188c826a9d74d0df19afe80e"
                                             "2fdb2f2cfbc93a57172ed86617bc518fcce28c7ce9c4ff4ca49c9b93877f8a17")),
+                       (9711, bytes.fromhex("05853e83b7afcd95533554c299fe26a7781409324c1590d2c3241b960ae13681"
+                                            "cfee4e62d483cbd09633589a51db81dd2c2ccc3ae1fedcddaab452a018a43dd9")),
                    )),
     "test": Params(genesis_message=b"KOZANE testnet 2026-12", genesis_time=1_796_083_200, genesis_nonce=9955,
                    genesis_id=bytes.fromhex("3406e8f5c712751ec28feceeff7425474c1ba63311d7b59a83b2eb28b5e2e44f"

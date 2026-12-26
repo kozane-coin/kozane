@@ -546,6 +546,37 @@ def test_peer_without_pages_of_blocks_still_syncs(tmp_path, monkeypatch):
         b.server.server_close()
 
 
+def test_a_checkpoint_added_later_drops_a_stored_branch_instead_of_stopping_the_node(tmp_path, monkeypatch):
+    """blocks.dat keeps side branches too. A checkpoint added in a later release refuses the ones at its own
+    height, which is what it is for - but the node must still start: it drops that branch, keeps the pinned
+    chain, and goes on refusing the branch afterwards."""
+    from dataclasses import replace
+
+    a = Node("regtest", tmp_path / "a", host="127.0.0.1")
+    try:
+        main_ids = _mine_on(a, 6)
+        fork_parent = main_ids[2]                                  # a branch that reaches the pinned height
+        side_ids = _mine_on(a, 2, parent=fork_parent, tag=b"side")
+        tip, utxo = a.chain.tip, dict(a.chain.utxo)
+        pinned_height = a.chain.meta[main_ids[4]].height            # the side branch also has a block here
+        assert a.chain.meta[side_ids[1]].height == pinned_height
+        assert side_ids[1] in a.chain.blocks                        # stored before the checkpoint existed
+    finally:
+        a.server.server_close()
+
+    monkeypatch.setitem(node_mod.NETWORKS, "regtest",
+                        replace(node_mod.NETWORKS["regtest"], checkpoints=((pinned_height, main_ids[4]),)))
+    again = Node("regtest", tmp_path / "a", host="127.0.0.1")
+    try:
+        assert again.chain.tip == tip and again.chain.utxo == utxo  # the pinned chain came back whole
+        assert side_ids[1] not in again.chain.blocks                # the refused block is gone
+        assert again.counter.warnings >= 1                          # and it said so rather than dying quietly
+        with pytest.raises(Exception, match="checkpoint"):          # still refused when offered again
+            again.chain.add_block(a.chain.blocks[side_ids[1]])
+    finally:
+        again.server.server_close()
+
+
 def test_restart_reports_how_far_reading_the_blocks_is(tmp_path):
     """The app's starting screen shows a percentage: the node says how far it is while it reads blocks.dat."""
     a = Node("regtest", tmp_path / "a", host="127.0.0.1")
